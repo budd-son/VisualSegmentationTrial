@@ -58,7 +58,8 @@ def load_content_times(stem: str) -> list[float]:
 def unreachable(gt, shot_times, tolerance=REACH) -> int:
     if not gt:
         return 0
-    mask = SceneEvaluator._reachable_mask(gt, shot_times, tolerance)
+    # The evaluator expects the complete shot-start list, including time zero.
+    mask = SceneEvaluator._reachable_mask(gt, [0.0, *shot_times], tolerance)
     if mask is None:
         return len(gt)
     return sum(not reachable for reachable in mask)
