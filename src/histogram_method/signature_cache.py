@@ -56,6 +56,7 @@ def _validate_signatures(signatures, expected_count, cache_path):
             f"Stale signature cache {cache_path}: {len(signatures)} shots, "
             f"expected {expected_count}"
         )
+    dimensions = set()
     for index, shot in enumerate(signatures):
         if not isinstance(shot, dict) or shot.get("signature") is None:
             raise ValueError(f"Invalid/empty signature at shot {index} in {cache_path}")
@@ -64,6 +65,9 @@ def _validate_signatures(signatures, expected_count, cache_path):
             raise ValueError(f"Malformed signature at shot {index} in {cache_path}")
         if not np.isfinite(array).all():
             raise ValueError(f"Non-finite signature at shot {index} in {cache_path}")
+        dimensions.add(int(array.shape[-1]))
+    if len(dimensions) > 1:
+        raise ValueError(f"Inconsistent descriptor dimensions in {cache_path}: {dimensions}")
 
 
 def _shot_intervals(shots):
