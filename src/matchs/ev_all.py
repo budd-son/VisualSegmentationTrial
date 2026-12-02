@@ -134,10 +134,19 @@ def _collect_random_baseline_films(
                 time for time in pred_times if time <= annotated_end
             ]
 
+        available_cut_indices = [
+            index for index, time in enumerate(shot_times)
+            if index > 0 and (annotated_end is None or time <= annotated_end)
+        ]
+        if pred_times and not available_cut_indices:
+            raise RuntimeError(
+                f"{name}: predictions remain inside GT range but no eligible shot cuts exist"
+            )
         films[name] = {
             "shot_times": shot_times,
             "gt_times": gt_reachable,
             "gt_indices": gt_indices,
+            "available_cut_indices": available_cut_indices,
             "budget": len(pred_times),
         }
     return films
@@ -146,8 +155,12 @@ def _collect_random_baseline_films(
 def _random_tp(film, rng, tol_shots, tol_sec):
     shot_times = film["shot_times"]
     budget = film["budget"]
-    available = range(1, len(shot_times))
-    if budget <= len(available):
+    available = film["available_cut_indices"]
+    if budget == 0:
+        sampled = []
+    elif not available:
+        raise RuntimeError("Cannot sample random cuts: no eligible annotated-range cuts")
+    elif budget <= len(available):
         sampled = sorted(rng.sample(available, budget))
     else:
         sampled = sorted(rng.choices(available, k=budget))
