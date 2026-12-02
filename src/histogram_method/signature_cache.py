@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +11,14 @@ import numpy as np
 from src.histogram_method.centering import center_embeddings
 
 CACHE_SCHEMA_VERSION = 3
-EXTRACTION_VERSION = "uniform-three-frames-v2"
+EXTRACTION_VERSION = "uniform-three-frames-v3"
+
+
+def _package_version(distribution):
+    try:
+        return version(distribution)
+    except PackageNotFoundError:
+        return "not-installed"
 
 
 def _params(method, config):
@@ -23,16 +31,23 @@ def _params(method, config):
         return {
             **common, "method": "hsv", "scale": hsv.scale,
             "h_bins": hsv.h_bins, "s_bins": hsv.s_bins, "v_bins": hsv.v_bins,
+            "opencv_version": _package_version("opencv-python"),
         }
     if method == "clip":
         return {
             **common, "method": "clip",
             "model": "ViT-B-32", "pretrained": "openai",
+            "torch_version": _package_version("torch"),
+            "open_clip_version": _package_version("open_clip_torch"),
+            "pillow_version": _package_version("Pillow"),
         }
     if method == "dino":
         return {
             **common, "method": "dino",
             "model": "facebook/dinov2-base", "pooling": "cls",
+            "torch_version": _package_version("torch"),
+            "transformers_version": _package_version("transformers"),
+            "pillow_version": _package_version("Pillow"),
         }
     raise ValueError(f"Unknown signature method: {method}")
 
