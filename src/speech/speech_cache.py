@@ -6,6 +6,8 @@ as a hard boundary veto in the canonical scene-segmentation pipeline.
 from __future__ import annotations
 
 import csv
+import json
+import os
 import subprocess
 import tempfile
 import wave
@@ -59,17 +61,76 @@ def _extract_audio(video_path: Path) -> Path:
     return wav_path
 
 
-def _read_cached_intervals(path: Path):
+def _cache_metadata_path(path: Path) -> Path:
+    return path.with_suffix(path.suffix + ".meta.json")
+
+
+def _video_fingerprint(path: Path):
+    resolved = path.resolve()
+    stat = resolved.stat()
+    return {
+        "path": str(resolved),
+        "size_bytes": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+
+
+def _expected_cache_metadata(video_path: Path):
+    return {
+        "schema_version": 1,
+        "video": _video_fingerprint(video_path),
+        "model": "snakers4/silero-vad:silero_vad",
+        "sample_rate": VAD_SAMPLE_RATE,
+        "threshold": 0.5,
+    }
+
+
+def _read_cached_intervals(path: Path, expected_metadata):
+    metadata_path = _cache_metadata_path(path)
+    if not metadata_path.is_file():
+        return None
+    try:
+        with metadata_path.open(encoding="utf-8") as file:
+            metadata = json.load(file)
+    except (OSError, ValueError):
+        return None
+    if metadata != expected_metadata:
+        return None
+
     intervals = []
     with path.open(newline="", encoding="utf-8") as file:
         for row in csv.DictReader(file):
             start = float(row["start_time"])
             end = float(row["end_time"])
-            if not (np.isfinite(start) and np.isfinite(end) and 0 <= start < end):
+            if not (
+                np.isfinite(start) and np.isfinite(end) and 0 <= start < end
+            ):
                 raise ValueError(f"Invalid speech interval in {path}: {start}, {end}")
+            if intervals and start < intervals[-1][1]:
+                raise ValueError(f"Overlapping/unordered speech intervals in {path}")
             intervals.append((start, end))
     return intervals
 
+
+def _save_cached_intervals(path: Path, intervals, metadata):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_csv = path.with_suffix(path.suffix + ".tmp")
+    temporary_meta = _cache_metadata_path(path).with_suffix(".json.tmp")
+    try:
+        with temporary_csv.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=["start_time", "end_time"])
+            writer.writeheader()
+            writer.writerows(
+                {"start_time": start, "end_time": end}
+                for start, end in intervals
+            )
+        with temporary_meta.open("w", encoding="utf-8") as file:
+            json.dump(metadata, file, ensure_ascii=False, indent=2)
+        os.replace(temporary_csv, path)
+        os.replace(temporary_meta, _cache_metadata_path(path))
+    finally:
+        temporary_csv.unlink(missing_ok=True)
+        temporary_meta.unlink(missing_ok=True)
 
 def get_speech(video_path):
     """Return VAD speech intervals as (start_seconds, end_seconds) tuples."""
@@ -78,8 +139,11 @@ def get_speech(video_path):
         raise FileNotFoundError(video_path)
 
     cache_path = SPEECH_DIR / f"{video_path.stem}_speech.csv"
+    metadata = _expected_cache_metadata(video_path)
     if cache_path.is_file():
-        return _read_cached_intervals(cache_path)
+        cached = _read_cached_intervals(cache_path, metadata)
+        if cached is not None:
+            return cached
 
     model, get_speech_timestamps = _get_vad()
     wav_path = _extract_audio(video_path)
@@ -113,14 +177,7 @@ def get_speech(video_path):
                 if float(item["end"]) > float(item["start"])
             ]
 
-        SPEECH_DIR.mkdir(parents=True, exist_ok=True)
-        with cache_path.open("w", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=["start_time", "end_time"])
-            writer.writeheader()
-            writer.writerows(
-                {"start_time": start, "end_time": end}
-                for start, end in intervals
-            )
+        _save_cached_intervals(cache_path, intervals, metadata)
         print(f"[VAD] {video_path.stem}: {len(intervals)} intervals")
         return intervals
     finally:
