@@ -110,9 +110,12 @@ def main():
             )
 
         for detector_name, times in detector_sets.items():
-            missing = unreachable(gt, times, annotated_end)
+            annotated_times = [
+                time for time in times if time <= annotated_end
+            ]
+            missing = unreachable(gt, annotated_times, annotated_end)
             print(
-                f"{stem:<28} {detector_name:<22} {len(times):6d} "
+                f"{stem:<28} {detector_name:<22} {len(annotated_times):6d} "
                 f"{len(gt):4d} {missing:8d}"
             )
 
