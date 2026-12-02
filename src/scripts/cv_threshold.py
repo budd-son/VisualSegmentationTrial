@@ -34,7 +34,13 @@ REACH_TOL_SEC = 1.0
 def _find_video(stem: str):
     if not RAW_DIR.is_dir():
         return None
-    matches = sorted(path for path in RAW_DIR.glob(f"{stem}.*") if path.is_file())
+    allowed_extensions = {extension.lower() for extension in CFG.video_exts}
+    matches = sorted(
+        path for path in RAW_DIR.glob(f"{stem}.*")
+        if path.is_file() and path.suffix.lower() in allowed_extensions
+    )
+    if len(matches) > 1:
+        raise RuntimeError(f"Multiple raw video files found for {stem}: {matches}")
     return matches[0] if matches else None
 
 
