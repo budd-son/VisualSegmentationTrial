@@ -117,17 +117,11 @@ def _collect_random_baseline_films(
             raise RuntimeError(f"Missing/invalid shot timestamps for {name}")
 
         gt_all = load_bounds(gt_csv)
-        reachability_mask = SceneEvaluator._reachable_mask(
+        reachable_pairs = SceneEvaluator._reachable_pairs(
             gt_all, shot_times, reach_tol_sec
         )
-        gt_reachable = [
-            boundary for boundary, reachable in zip(gt_all, reachability_mask)
-            if reachable
-        ]
-        cut_times = shot_times[1:]
-        gt_indices = [
-            nearest_idx(time, cut_times) + 1 for time in gt_reachable
-        ]
+        gt_reachable = [gt_all[gt_index] for gt_index, _ in reachable_pairs]
+        gt_indices = [cut_index for _, cut_index in reachable_pairs]
 
         pred_csv = pred_path / f"{name}_data.csv"
         if not pred_csv.is_file():
