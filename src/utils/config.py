@@ -6,27 +6,14 @@ import yaml
 @dataclass
 class HSVConfig:
     scale: float = 0.5
-    frame_step: int = 5
     h_bins: int = 8
     s_bins: int = 8
     v_bins: int = 8
 
 
 @dataclass
-class ClipConfig:
-    frame_step: int = 10
-
-
-@dataclass
-class DinoConfig:
-    frame_step: int = 10
-
-
-@dataclass
 class SignatureConfig:
     hsv: HSVConfig = field(default_factory=HSVConfig)
-    clip: ClipConfig = field(default_factory=ClipConfig)
-    dino: DinoConfig = field(default_factory=DinoConfig)
 
 
 @dataclass
@@ -66,15 +53,13 @@ class Config:
 
 
 def _build(dc, data):
-    """Build nested dataclasses while ignoring unknown YAML keys."""
     if not isinstance(data, dict):
-        raise TypeError(f"Expected mapping for {dc.__name__}, got {type(data).__name__}")
-    fields = dc.__dataclass_fields__
+        raise TypeError(f"Expected mapping for {dc.__name__}")
     kwargs = {}
     for key, value in data.items():
-        if key not in fields:
+        if key not in dc.__dataclass_fields__:
             continue
-        field_type = fields[key].type
+        field_type = dc.__dataclass_fields__[key].type
         if hasattr(field_type, "__dataclass_fields__"):
             kwargs[key] = _build(field_type, value)
         else:
@@ -84,13 +69,12 @@ def _build(dc, data):
 
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
-    if not path.exists():
+    if not path.is_file():
         raise FileNotFoundError(f"Config file not found: {path}")
-
     with path.open(encoding="utf-8") as file:
         data = yaml.safe_load(file) or {}
     if not isinstance(data, dict):
-        raise ValueError(f"Top-level config must be a YAML mapping: {path}")
+        raise ValueError(f"Top-level config must be a mapping: {path}")
 
     cfg = Config()
     if "paths" in data:
@@ -104,8 +88,6 @@ def load_config(path: str | Path = "config.yaml") -> Config:
     if "logging" in data:
         cfg.logging = LoggingConfig(**data["logging"])
 
-    if cfg.grouping.lookback < 1:
-        raise ValueError("grouping.lookback must be >= 1")
-    if cfg.grouping.min_distance < 1:
-        raise ValueError("grouping.min_distance must be >= 1")
+    if cfg.grouping.lookback < 1 or cfg.grouping.min_distance < 1:
+        raise ValueError("Grouping lookback and min_distance must be >= 1")
     return cfg
