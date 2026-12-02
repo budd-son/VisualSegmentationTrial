@@ -30,6 +30,8 @@ class ScenePlotter:
         evaluator = SceneEvaluator()
         points = {}
         expected_videos = [path.stem for path in self.gt_dir.glob("*.csv")]
+        if not expected_videos:
+            raise RuntimeError(f"No ground-truth CSV files found in {self.gt_dir}")
         for name, pred_dir in methods.items():
             missing = [
                 video for video in expected_videos
