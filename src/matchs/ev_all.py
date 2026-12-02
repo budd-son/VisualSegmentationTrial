@@ -113,8 +113,8 @@ def _collect_random_baseline_films(
         if name in exclude:
             continue
         shot_times = load_shots(shots_path / f"{name}_shots.csv")
-        if len(shot_times) < 2:
-            raise RuntimeError(f"Missing/invalid shot timestamps for {name}")
+        if not shot_times:
+            raise RuntimeError(f"Missing shot timestamps for {name}")
 
         gt_all = load_bounds(gt_csv)
         scene_ends = load_scene_ends(gt_csv)
