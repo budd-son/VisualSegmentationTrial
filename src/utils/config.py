@@ -14,12 +14,12 @@ class HSVConfig:
 
 @dataclass
 class ClipConfig:
-    frame_step: int = 30
+    frame_step: int = 10
 
 
 @dataclass
 class DinoConfig:
-    frame_step: int = 30
+    frame_step: int = 10
 
 
 @dataclass
@@ -31,23 +31,21 @@ class SignatureConfig:
 
 @dataclass
 class ThresholdConfig:
-    hsv: float = 0.6
-    clip: float = 0.75
-    dino: float = 0.75
+    hsv: float = 0.40
+    clip: float = 0.60
+    dino: float = 0.40
 
 
 @dataclass
 class GroupingConfig:
     threshold: ThresholdConfig = field(default_factory=ThresholdConfig)
-    lookback: int = 5
-    min_duration: float = 5.0
-    k: float = 1.0
+    lookback: int = 3
+    min_distance: int = 1
 
 
 @dataclass
 class PathsConfig:
     raw: str = "data/raw"
-
 
 
 @dataclass
@@ -68,29 +66,31 @@ class Config:
 
 
 def _build(dc, data):
-    """Рекурсивно строит dataclass из словаря."""
+    """Build nested dataclasses while ignoring unknown YAML keys."""
     if not isinstance(data, dict):
-        return data
+        raise TypeError(f"Expected mapping for {dc.__name__}, got {type(data).__name__}")
     fields = dc.__dataclass_fields__
     kwargs = {}
-    for k, v in data.items():
-        if k in fields:
-            ftype = fields[k].type
-            if hasattr(ftype, "__dataclass_fields__"):
-                kwargs[k] = _build(ftype, v)
-            else:
-                kwargs[k] = v
+    for key, value in data.items():
+        if key not in fields:
+            continue
+        field_type = fields[key].type
+        if hasattr(field_type, "__dataclass_fields__"):
+            kwargs[key] = _build(field_type, value)
+        else:
+            kwargs[key] = value
     return dc(**kwargs)
 
 
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
     if not path.exists():
-        print(f"[config] {path} не найден, использую дефолты")
-        return Config()
+        raise FileNotFoundError(f"Config file not found: {path}")
 
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    with path.open(encoding="utf-8") as file:
+        data = yaml.safe_load(file) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Top-level config must be a YAML mapping: {path}")
 
     cfg = Config()
     if "paths" in data:
@@ -103,4 +103,9 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         cfg.grouping = _build(GroupingConfig, data["grouping"])
     if "logging" in data:
         cfg.logging = LoggingConfig(**data["logging"])
+
+    if cfg.grouping.lookback < 1:
+        raise ValueError("grouping.lookback must be >= 1")
+    if cfg.grouping.min_distance < 1:
+        raise ValueError("grouping.min_distance must be >= 1")
     return cfg
