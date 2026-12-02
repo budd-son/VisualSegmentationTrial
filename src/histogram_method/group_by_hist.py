@@ -29,8 +29,8 @@ def boundary_scores(shots_with_sigs, method="hsv", window=3):
     Result index i-1 corresponds to the boundary between shots i-1 and i.
     The left and right contexts contain up to window shots each.
     """
-    if window < 1:
-        raise ValueError("window must be >= 1")
+    if int(window) != window or window < 1:
+        raise ValueError("window must be a positive integer")
 
     previous_end = None
     for index, shot in enumerate(shots_with_sigs):
@@ -74,8 +74,8 @@ def boundary_scores(shots_with_sigs, method="hsv", window=3):
 
 def select_boundaries(scores, threshold, min_distance=1):
     """Select low-similarity cuts. Higher thresholds produce more cuts."""
-    if min_distance < 1:
-        raise ValueError("min_distance must be >= 1")
+    if int(min_distance) != min_distance or min_distance < 1:
+        raise ValueError("min_distance must be a positive integer")
     if not math.isfinite(float(threshold)):
         raise ValueError("threshold must be finite")
     if any(not math.isfinite(float(score)) for score in scores):
@@ -115,8 +115,8 @@ def group_shots_by_hist(
         lookback = window
     if threshold is None:
         raise ValueError("A fixed threshold is required; tune it on training films")
-    if lookback < 1:
-        raise ValueError("lookback/window must be >= 1")
+    if int(lookback) != lookback or lookback < 1:
+        raise ValueError("lookback/window must be a positive integer")
     if not shots_with_sigs:
         return []
 
