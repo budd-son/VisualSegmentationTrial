@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 from typing import List, Dict
 
-from scenedetect import detect, ContentDetector
+from scenedetect import AdaptiveDetector, ContentDetector, ThresholdDetector, detect
 
 logger = logging.getLogger(__name__)
 
@@ -11,9 +11,24 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = PROJECT_ROOT / "data" / "shots"
 
 
-def _cache_path(video_path: str) -> Path:
+def make_detector(name: str = "content", threshold: float = 30.0):
+    """content — жёсткие склейки, adaptive — плавная камера, fade — затемнения."""
+    key = name.lower()
+    if key == "content":
+        return ContentDetector(threshold=threshold)
+    if key == "adaptive":
+        return AdaptiveDetector()
+    if key in ("fade", "threshold"):
+        return ThresholdDetector()
+    raise ValueError(f"Unknown detector: {name}")
+
+
+def _cache_path(video_path: str, detector: str = "content") -> Path:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    return CACHE_DIR / f"{Path(video_path).stem}_shots.csv"
+    stem = Path(video_path).stem
+    if detector == "content":
+        return CACHE_DIR / f"{stem}_shots.csv"
+    return CACHE_DIR / f"{stem}_shots_{detector}.csv"
 
 
 def _load_cache(path: Path) -> List[Dict[str, float]]:
@@ -36,15 +51,16 @@ def detect_scenes(
     video_path: str,
     threshold: float = 30.0,
     force: bool = False,
+    detector: str = "content",
 ) -> List[Dict[str, float]]:
-    cache = _cache_path(video_path)
+    cache = _cache_path(video_path, detector)
 
     if cache.exists() and not force:
         logger.info("load scenes from cache %s", cache)
         return _load_cache(cache)
 
-    logger.info("detect scenes for %s", video_path)
-    scenes = detect(video_path, ContentDetector(threshold=threshold))
+    logger.info("detect scenes for %s (%s)", video_path, detector)
+    scenes = detect(video_path, make_detector(detector, threshold), show_progress=True)
     scene_data = []
     for i in scenes:
         try:

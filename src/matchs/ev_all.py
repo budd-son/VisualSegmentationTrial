@@ -12,6 +12,11 @@ from src.matchs.matchs_bound import SceneEvaluator
 
 # ─────────────────────────────────────────────────────────── утилиты
 def load_bounds(path: Path | str) -> list[float]:
+    ends = load_scene_ends(path)
+    return ends[:-1]
+
+
+def load_scene_ends(path: Path | str) -> list[float]:
     import csv
     p = Path(path)
     if not p.exists():
@@ -20,7 +25,7 @@ def load_bounds(path: Path | str) -> list[float]:
     if not rows:
         return []
     ek = next(k for k in rows[0] if k.startswith("end"))
-    return [float(r[ek]) for r in rows[:-1]]
+    return [float(r[ek]) for r in rows]
 
 
 def load_shots(path: Path | str) -> list[float]:
@@ -102,7 +107,12 @@ def random_baseline_summary(gt_dir, pred_dir, shots_dir, tol,
         G = [nearest_idx(t, s) for t in sorted(g_reach)]
 
         pcsv = pred_path / f"{name}_data.csv"
-        P = [nearest_idx(t, s) for t in sorted(load_bounds(pcsv))] if pcsv.exists() else []
+        scene_ends = load_scene_ends(gcsv)
+        t_max = scene_ends[-1] if scene_ends else None
+        pred_times = load_bounds(pcsv) if pcsv.exists() else []
+        if t_max is not None:
+            pred_times = [t for t in pred_times if t <= t_max]
+        P = [nearest_idx(t, s) for t in sorted(pred_times)]
 
         NP += len(P)
         NG += len(G)

@@ -22,8 +22,15 @@ CACHE_DIR = PROJECT_ROOT / "data" / "signatures_cache"
 SHOTS_DIR = PROJECT_ROOT / "data" / "shots"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-THRESHOLD_GRIDS = {"hsv": np.arange(0.40, 0.85, 0.05), "clip": np.arange(0.60, 0.95, 0.05),
-                   "dino": np.arange(0.40, 0.80, 0.05)}
+# Сетки покрывают весь рабочий диапазон сходств, чтобы оптимум не упирался в край.
+# CLIP/DINO считаются после центрирования по фильму, косинусы лежат около нуля,
+# поэтому сетка уходит в отрицательную область. Для HSV (пересечение гистограмм) — от 0.1.
+# round() убирает артефакты вида 0.30000000000000004 в логах и config.yaml.
+THRESHOLD_GRIDS = {
+    "hsv":  np.round(np.arange(0.10, 0.901, 0.05), 2),
+    "clip": np.round(np.arange(-0.30, 0.901, 0.05), 2),
+    "dino": np.round(np.arange(-0.30, 0.901, 0.05), 2),
+}
 
 
 def get_sigs(video_path, method):
