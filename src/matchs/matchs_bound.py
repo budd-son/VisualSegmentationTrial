@@ -173,17 +173,12 @@ class SceneEvaluator:
             mask = self._reachable_mask(
                 gt_bounds, shots, reach_tol_sec, scene_end=scene_end
             )
-            if mask is None:
-                gt_reachable = []
-                n_reachable = 0
-                ceiling = 0.0
-            else:
-                gt_reachable = [
-                    boundary for boundary, reachable in zip(gt_bounds, mask)
-                    if reachable
-                ]
-                n_reachable = len(gt_reachable)
-                ceiling = n_reachable / len(gt_bounds) if gt_bounds else 0.0
+            gt_reachable = [
+                boundary for boundary, reachable in zip(gt_bounds, mask)
+                if reachable
+            ]
+            n_reachable = len(gt_reachable)
+            ceiling = n_reachable / len(gt_bounds) if gt_bounds else 0.0
 
         tp, fp, fn = self._match(
             pred_bounds, gt_reachable, shots, tol_shots, tol_sec
