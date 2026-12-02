@@ -47,10 +47,15 @@ def center_embeddings(shots_with_sigs, method):
     mean_embedding = all_vectors.mean(axis=0, keepdims=True)
 
     result = []
-    for shot, array in normalized_shots:
+    for shot_index, (shot, array) in enumerate(normalized_shots):
         centered = array - mean_embedding
         norms = np.linalg.norm(centered, axis=1, keepdims=True)
-        normalized = centered / np.maximum(norms, 1e-12)
+        if np.any(norms <= 1e-12):
+            raise ValueError(
+                f"{method} produced a zero centered embedding in shot {shot_index}; "
+                "the film has no usable semantic contrast for this frame"
+            )
+        normalized = centered / norms
         shot["signature"] = [vector.astype(np.float32) for vector in normalized]
         result.append(shot)
     return result
