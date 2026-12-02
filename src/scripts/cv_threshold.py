@@ -83,8 +83,9 @@ def _extract_signatures(video_name: str, method: str, shots):
         )
     return get_signatures(video_path, shots, method, CFG, CACHE_DIR)
 
-def _threshold_candidates(train_scores, n_quantiles=101):
+def _threshold_candidates(train_scores, method, n_quantiles=101):
     """Bounded quantile grid derived exclusively from training-film scores."""
+    lower, upper = (0.0, 1.0) if method == "hsv" else (-1.0, 1.0)
     values = np.asarray([
         float(score)
         for scores in train_scores.values()
@@ -95,11 +96,10 @@ def _threshold_candidates(train_scores, n_quantiles=101):
         raise RuntimeError("No finite boundary scores in training films")
     quantiles = np.linspace(0.0, 1.0, n_quantiles)
     candidates = np.unique(np.quantile(values, quantiles))
-    epsilon = max(1e-8, float(values.max() - values.min()) * 1e-8)
     return sorted({
-        float(values.min() - epsilon),
-        float(values.max() + epsilon),
-        *(float(value) for value in candidates),
+        lower,
+        upper,
+        *(float(np.clip(value, lower, upper)) for value in candidates),
     })
 
 def average_precision(labels, scores):
@@ -205,7 +205,7 @@ def main():
                 ]
                 for video in train_videos
             }
-            candidates = _threshold_candidates(train_scores)
+            candidates = _threshold_candidates(train_scores, method=method)
 
             best = None
             for threshold in candidates:
