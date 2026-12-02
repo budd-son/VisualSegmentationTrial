@@ -27,7 +27,6 @@ def load_scene_ends(path: Path | str) -> list[float]:
 
 
 def load_bounds(path: Path | str) -> list[float]:
-    """Read scene boundaries, excluding the final end-of-annotation row."""
     return load_scene_ends(path)[:-1]
 
 
@@ -57,18 +56,18 @@ def nearest_idx(time: float, shot_times: list[float]) -> int:
     return idx if shot_times[idx] - time < time - shot_times[idx - 1] else idx - 1
 
 
-def match_count(pred_idx: list[int], gt_idx: list[int], tol: int) -> int:
-    """Maximum-cardinality one-to-one matching for ordered 1D boundaries."""
-    pred = sorted(pred_idx)
-    gt = sorted(gt_idx)
+def match_count(pred_values, gt_values, tolerance) -> int:
+    """Maximum-cardinality one-to-one matching for sorted 1D values."""
+    pred = sorted(pred_values)
+    gt = sorted(gt_values)
     i = j = matched = 0
     while i < len(pred) and j < len(gt):
         delta = pred[i] - gt[j]
-        if abs(delta) <= tol:
+        if abs(delta) <= tolerance:
             matched += 1
             i += 1
             j += 1
-        elif delta < -tol:
+        elif delta < -tolerance:
             i += 1
         else:
             j += 1
@@ -76,7 +75,6 @@ def match_count(pred_idx: list[int], gt_idx: list[int], tol: int) -> int:
 
 
 def discover_methods(data_dir: Path):
-    """Discover non-empty result folders and out-of-fold LOO predictions."""
     methods = {}
     for path in sorted(data_dir.glob("result_*")):
         if path.is_dir() and any(path.glob("*_data.csv")):
@@ -90,7 +88,7 @@ def discover_methods(data_dir: Path):
     return methods
 
 
-def _micro_metrics(tp: float, fp: float, fn: float):
+def _micro_metrics(tp, fp, fn):
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = (
@@ -101,14 +99,11 @@ def _micro_metrics(tp: float, fp: float, fn: float):
 
 
 def random_baseline_summary(
-    gt_dir, pred_dir, shots_dir, tol,
-    reach_tol_sec=1.0, n_iter=500, seed=0,
+    gt_dir, pred_dir, shots_dir,
+    tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0,
+    n_iter=500, seed=0,
 ):
-    """Random boundary baseline with the same per-film prediction budget.
-
-    The reported values are micro-averaged over films. Films with predictions
-    but no reachable GT remain in the precision denominator as false positives.
-    """
+    """Random cuts with the same per-film budget, micro-averaged per iteration."""
     if n_iter < 1:
         raise ValueError("n_iter must be >= 1")
 
@@ -120,7 +115,7 @@ def random_baseline_summary(
         name = gt_csv.stem
         shot_times = load_shots(shots_path / f"{name}_shots.csv")
         if len(shot_times) < 2:
-            continue
+            raise RuntimeError(f"Missing/invalid shot timestamps for {name}")
 
         gt_all = load_bounds(gt_csv)
         gt_reachable = [
@@ -128,55 +123,59 @@ def random_baseline_summary(
             if abs(shot_times[nearest_idx(boundary, shot_times)] - boundary)
             <= reach_tol_sec
         ]
-        gt_indices = [nearest_idx(t, shot_times) for t in gt_reachable]
+        gt_indices = [nearest_idx(time, shot_times) for time in gt_reachable]
 
         pred_csv = pred_path / f"{name}_data.csv"
         pred_times = load_bounds(pred_csv) if pred_csv.is_file() else []
         scene_ends = load_scene_ends(gt_csv)
         if scene_ends:
-            pred_times = [t for t in pred_times if t <= scene_ends[-1]]
+            pred_times = [time for time in pred_times if time <= scene_ends[-1]]
         pred_indices = sorted({
-            nearest_idx(t, shot_times) for t in pred_times
-            if 0 < nearest_idx(t, shot_times) < len(shot_times)
+            nearest_idx(time, shot_times) for time in pred_times
+            if 0 < nearest_idx(time, shot_times) < len(shot_times)
         })
 
         budget = min(len(pred_indices), len(shot_times) - 1)
-        films.append((len(shot_times), gt_indices, budget))
+        films.append((shot_times, gt_reachable, gt_indices, budget))
 
     if not films:
         return {"P": 0.0, "R": 0.0, "F1": 0.0, "NP": 0, "NG": 0}
 
-    total_predictions = sum(budget for _, _, budget in films)
-    total_gt = sum(len(gt) for _, gt, _ in films)
-    precision_values, recall_values, f1_values = [], [], []
+    total_predictions = sum(budget for _, _, _, budget in films)
+    total_gt = sum(len(gt_times) for _, gt_times, _, _ in films)
+    p_values, r_values, f_values = [], [], []
 
     for _ in range(n_iter):
         tp_total = 0
-        for n_shots, gt_indices, budget in films:
-            random_indices = sorted(rng.sample(range(1, n_shots), budget))
-            tp_total += match_count(random_indices, gt_indices, tol)
+        for shot_times, gt_times, gt_indices, budget in films:
+            sampled_indices = sorted(rng.sample(range(1, len(shot_times)), budget))
+            if tol_shots is None:
+                sampled_values = [shot_times[index] for index in sampled_indices]
+                tp_total += match_count(sampled_values, gt_times, tol_sec)
+            else:
+                tp_total += match_count(sampled_indices, gt_indices, tol_shots)
 
         precision, recall, f1 = _micro_metrics(
             tp_total, total_predictions - tp_total, total_gt - tp_total
         )
-        precision_values.append(precision)
-        recall_values.append(recall)
-        f1_values.append(f1)
+        p_values.append(precision)
+        r_values.append(recall)
+        f_values.append(f1)
 
     return {
-        "P": sum(precision_values) / n_iter,
-        "R": sum(recall_values) / n_iter,
-        "F1": sum(f1_values) / n_iter,
+        "P": sum(p_values) / n_iter,
+        "R": sum(r_values) / n_iter,
+        "F1": sum(f_values) / n_iter,
         "NP": total_predictions,
         "NG": total_gt,
     }
 
 
 def run_eval(
-    tolerance, gt_dir, methods, shots_dir,
-    exclude=frozenset(), reach_tol_sec=1.0,
+    label, gt_dir, methods, shots_dir,
+    tol_shots=0, tol_sec=0.0, exclude=frozenset(), reach_tol_sec=1.0,
 ):
-    print(f"\n{'=' * 60}\n ОЦЕНКА (допуск ±{tolerance} шот)\n{'=' * 60}\n")
+    print(f"\n{'=' * 60}\n EVALUATION: {label}\n{'=' * 60}\n")
     evaluator = SceneEvaluator()
     all_results = {}
 
@@ -185,7 +184,8 @@ def run_eval(
             gt_dir=gt_dir,
             pred_dir=pred_dir,
             shots_dir=shots_dir,
-            tol_shots=tolerance,
+            tol_shots=tol_shots,
+            tol_sec=tol_sec,
             reach_tol_sec=reach_tol_sec,
         )
         all_results[method] = {
@@ -193,25 +193,24 @@ def run_eval(
             if video not in exclude
         }
 
-    methods_list = list(all_results)
-    if not methods_list:
-        print("Нет методов для оценки.")
-        return
+    method_names = list(all_results)
+    if not method_names:
+        raise RuntimeError("No methods to evaluate")
 
     videos = sorted(set().union(*(set(result) for result in all_results.values())))
-    col_width = 32
+    width = 32
     header = f"{'video':<28} | " + " | ".join(
-        f"{method:^{col_width}}" for method in methods_list
+        f"{method:^{width}}" for method in method_names
     )
     print(header)
     print("-" * len(header))
 
     for video in videos:
         cells = []
-        for method in methods_list:
+        for method in method_names:
             metrics = all_results[method].get(video)
             if metrics is None:
-                cells.append(f"{'—':^{col_width}}")
+                cells.append(f"{'—':^{width}}")
             else:
                 cells.append(
                     f"P={metrics['precision']:.2f} R={metrics['recall']:.2f} "
@@ -219,7 +218,7 @@ def run_eval(
                 )
         print(f"{video:<28} | " + " | ".join(cells))
 
-    first_method = methods_list[0]
+    first_method = method_names[0]
     n_gt = sum(row["n_gt"] for row in all_results[first_method].values())
     n_reachable = sum(
         row["n_gt_reachable"] for row in all_results[first_method].values()
@@ -229,15 +228,15 @@ def run_eval(
     print(
         f"{'REACHABILITY CEILING':<28} | "
         + " | ".join(
-            f"{ceiling:.3f} [{n_reachable}/{n_gt}]".center(col_width)
-            for _ in methods_list
+            f"{ceiling:.3f} [{n_reachable}/{n_gt}]".center(width)
+            for _ in method_names
         )
     )
 
     micro_f1 = {}
     print("-" * len(header))
     cells = []
-    for method in methods_list:
+    for method in method_names:
         rows = list(all_results[method].values())
         tp = sum(row["tp"] for row in rows)
         fp = sum(row["fp"] for row in rows)
@@ -251,9 +250,10 @@ def run_eval(
 
     print("-" * len(header))
     cells = []
-    for method in methods_list:
+    for method in method_names:
         baseline = random_baseline_summary(
-            gt_dir, methods[method], shots_dir, tolerance,
+            gt_dir, methods[method], shots_dir,
+            tol_shots=tol_shots, tol_sec=tol_sec,
             reach_tol_sec=reach_tol_sec, n_iter=500, seed=0,
         )
         lift = micro_f1[method] / baseline["F1"] if baseline["F1"] else float("inf")
@@ -269,18 +269,26 @@ def main():
     data_dir = PROJECT_ROOT / "data"
     gt_dir = data_dir / "ground_truth"
     shots_dir = data_dir / "shots"
-    exclude = set()
-    reach_tol_sec = 1.0
-
     methods = discover_methods(data_dir)
     if not methods:
         raise RuntimeError(f"No non-empty result directories found in {data_dir}")
 
-    print(f"Найдены методы: {list(methods)}")
-    print(f"Исключены фильмы: {sorted(exclude) or '—'}")
-    print(f"Порог достижимости GT: ≤{reach_tol_sec} с от ближайшего шота")
-    run_eval(0, gt_dir, methods, shots_dir, exclude, reach_tol_sec)
-    run_eval(1, gt_dir, methods, shots_dir, exclude, reach_tol_sec)
+    exclude = set()
+    reach_tol_sec = 1.0
+    print(f"Methods: {list(methods)}")
+    print(f"Excluded films: {sorted(exclude) or '—'}")
+    print(f"Reachability tolerance: {reach_tol_sec:.1f} sec")
+
+    run_eval(
+        "strict: 0 shot tolerance", gt_dir, methods, shots_dir,
+        tol_shots=0, tol_sec=0.0, exclude=exclude,
+        reach_tol_sec=reach_tol_sec,
+    )
+    run_eval(
+        "secondary: ±3 seconds", gt_dir, methods, shots_dir,
+        tol_shots=None, tol_sec=3.0, exclude=exclude,
+        reach_tol_sec=reach_tol_sec,
+    )
 
 
 if __name__ == "__main__":
