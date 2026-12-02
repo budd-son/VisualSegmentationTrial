@@ -1,144 +1,127 @@
+"""Silero VAD extraction utilities.
+
+VAD intervals are cached as evidence for later experiments. They are not used
+as a hard boundary veto in the canonical scene-segmentation pipeline.
+"""
+from __future__ import annotations
+
 import csv
-import torch
-import numpy as np
+import subprocess
+import tempfile
+import wave
 from pathlib import Path
-from src.utils.io_util import ensure_dir
 
-DATA_DIR = Path("data")
-SPEECH_DIR = DATA_DIR / "speech"
+import numpy as np
+import torch
 
-# --- Глобальная модель VAD (загружается один раз) ---
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+SPEECH_DIR = PROJECT_ROOT / "data" / "speech"
+VAD_SAMPLE_RATE = 16000
 _VAD_MODEL = None
+_GET_SPEECH_TIMESTAMPS = None
 
 
-def _get_vad_model():
-    global _VAD_MODEL
+def _get_vad():
+    global _VAD_MODEL, _GET_SPEECH_TIMESTAMPS
     if _VAD_MODEL is None:
-        print("[VAD] Загрузка Silero VAD...")
-        model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad',
-                                      model='silero_vad',
-                                      force_reload=False,
-                                      onnx=False)
-        _VAD_MODEL = model
-    return _VAD_MODEL
+        print("[VAD] Loading Silero VAD...")
+        model, utils = torch.hub.load(
+            repo_or_dir="snakers4/silero-vad",
+            model="silero_vad",
+            force_reload=False,
+            onnx=False,
+        )
+        if not utils or not callable(utils[0]):
+            raise RuntimeError("Silero VAD did not provide get_speech_timestamps")
+        _VAD_MODEL = model.eval()
+        _GET_SPEECH_TIMESTAMPS = utils[0]
+    return _VAD_MODEL, _GET_SPEECH_TIMESTAMPS
 
 
-def _extract_audio(video_path):
-    """Извлекает аудио из видео через ffmpeg (во временный wav)."""
-    import subprocess
-    import tempfile
-
-    tmp_wav = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
-    cmd = [
-        "ffmpeg", "-y", "-i", str(video_path),
-        "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", tmp_wav
+def _extract_audio(video_path: Path) -> Path:
+    handle = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    wav_path = Path(handle.name)
+    handle.close()
+    command = [
+        "ffmpeg", "-nostdin", "-y", "-i", str(video_path),
+        "-vn", "-ac", "1", "-ar", str(VAD_SAMPLE_RATE),
+        "-acodec", "pcm_s16le", str(wav_path),
     ]
-    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-    return tmp_wav
+    try:
+        subprocess.run(
+            command, check=True, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        wav_path.unlink(missing_ok=True)
+        detail = getattr(exc, "stderr", None)
+        raise RuntimeError(f"Audio extraction failed for {video_path}: {detail or exc}") from exc
+    return wav_path
 
 
-def get_speech(video_path):
-    """
-    Возвращает список интервалов речи [(start, end), ...] в секундах.
-    Использует Silero VAD (быстро, без распознавания текста).
-    """
-    stem = Path(video_path).stem
-    csv_path = SPEECH_DIR / f"{stem}_speech.csv"
-
-    # Если кэш есть — читаем
-    if csv_path.exists():
-        intervals = []
-        with open(csv_path, encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                intervals.append((float(r["start_time"]), float(r["end_time"])))
-        return intervals
-
-    # Иначе — извлекаем через VAD
-    print(f"[VAD] Анализ речи: {stem}")
-    model = _get_vad_model()
-
-    # Извлекаем аудио
-    wav_path = _extract_audio(video_path)
-
-    # Читаем wav
-    import wave
-    with wave.open(wav_path, "rb") as wf:
-        sr = wf.getframerate()
-        frames = wf.readframes(wf.getnframes())
-        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-
-    # Прогоняем через VAD
-    speech_probs = model(torch.from_numpy(audio), sr).numpy()
-    # Если VAD возвращает покадровые вероятности, нужно найти интервалы > 0.5
-    # (зависит от версии silero-vad, иногда он возвращает сразу интервалы)
-
-    # Упрощенный вариант: считаем, что интервал речи — это где prob > 0.5
-    # Шаг VAD = 30 мс (для 16kHz)
-    chunk_size = int(0.03 * sr)
+def _read_cached_intervals(path: Path):
     intervals = []
-    in_speech = False
-    start = 0.0
-
-    for i in range(0, len(audio), chunk_size):
-        chunk = audio[i:i + chunk_size]
-        if len(chunk) < chunk_size:
-            break
-        prob = model(torch.from_numpy(chunk).unsqueeze(0), sr).item()
-
-        t = i / sr
-        if prob > 0.5 and not in_speech:
-            in_speech = True
-            start = t
-        elif prob <= 0.5 and in_speech:
-            in_speech = False
-            intervals.append((start, t))
-
-    if in_speech:
-        intervals.append((start, len(audio) / sr))
-
-    # Сохраняем в кэш
-    ensure_dir(SPEECH_DIR)
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["start_time", "end_time"])
-        writer.writeheader()
-        for s, e in intervals:
-            writer.writerow({"start_time": s, "end_time": e})
-
-    # Удаляем временный wav
-    Path(wav_path).unlink(missing_ok=True)
-
-    print(f"[VAD] {stem}: {len(intervals)} интервалов речи")
+    with path.open(newline="", encoding="utf-8") as file:
+        for row in csv.DictReader(file):
+            start = float(row["start_time"])
+            end = float(row["end_time"])
+            if not (np.isfinite(start) and np.isfinite(end) and 0 <= start < end):
+                raise ValueError(f"Invalid speech interval in {path}: {start}, {end}")
+            intervals.append((start, end))
     return intervals
 
 
-def merge_scenes_through_speech(scenes, speech_intervals, penalty=0.5):
-    """
-    Штрафует границы, которые пересекают речь.
-    Возвращает сцены, где границы, попавшие в речь, сдвинуты или удалены.
-    """
-    if not speech_intervals:
-        return scenes
+def get_speech(video_path):
+    """Return VAD speech intervals as (start_seconds, end_seconds) tuples."""
+    video_path = Path(video_path)
+    if not video_path.is_file():
+        raise FileNotFoundError(video_path)
 
-    filtered = []
-    for scene in scenes:
-        start = scene["start_time"]
-        end = scene["end_time"]
+    cache_path = SPEECH_DIR / f"{video_path.stem}_speech.csv"
+    if cache_path.is_file():
+        return _read_cached_intervals(cache_path)
 
-        # Проверяем, пересекает ли граница речь
-        crosses = False
-        for s, e in speech_intervals:
-            if s < start < e:
-                crosses = True
-                break
+    model, get_speech_timestamps = _get_vad()
+    wav_path = _extract_audio(video_path)
+    try:
+        with wave.open(str(wav_path), "rb") as wav:
+            sample_rate = wav.getframerate()
+            channels = wav.getnchannels()
+            sample_width = wav.getsampwidth()
+            frames = wav.readframes(wav.getnframes())
 
-        if crosses:
-            # Штраф: удаляем границу (сливаем с предыдущей)
-            if filtered:
-                filtered[-1]["end_time"] = end
-                filtered[-1]["cuts"] = filtered[-1].get("cuts", 0) + scene.get("cuts", 0)
-            else:
-                filtered.append(scene)
+        if sample_rate != VAD_SAMPLE_RATE or channels != 1 or sample_width != 2:
+            raise RuntimeError(
+                "Unexpected WAV format: expected mono 16 kHz PCM16, got "
+                f"rate={sample_rate}, channels={channels}, width={sample_width}"
+            )
+
+        audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        if audio.size == 0:
+            intervals = []
         else:
-            filtered.append(scene)
+            timestamps = get_speech_timestamps(
+                torch.from_numpy(audio),
+                model,
+                sampling_rate=sample_rate,
+                threshold=0.5,
+                return_seconds=True,
+            )
+            intervals = [
+                (float(item["start"]), float(item["end"]))
+                for item in timestamps
+                if float(item["end"]) > float(item["start"])
+            ]
 
-    return filtered
+        SPEECH_DIR.mkdir(parents=True, exist_ok=True)
+        with cache_path.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=["start_time", "end_time"])
+            writer.writeheader()
+            writer.writerows(
+                {"start_time": start, "end_time": end}
+                for start, end in intervals
+            )
+        print(f"[VAD] {video_path.stem}: {len(intervals)} intervals")
+        return intervals
+    finally:
+        wav_path.unlink(missing_ok=True)
