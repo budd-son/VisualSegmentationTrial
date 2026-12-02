@@ -1,55 +1,65 @@
-import csv
+from __future__ import annotations
+
 import bisect
+import csv
+import math
 from pathlib import Path
 
 
 class SceneEvaluator:
-    def __init__(self):
-        pass
+    """Evaluate scene-boundary predictions against annotated scene ends."""
 
     @staticmethod
     def _read_scene_ends(csv_path, end_col="end"):
-        """Все end-времена сцен, включая последнюю (конец размеченного фильма)."""
-        if not Path(csv_path).exists():
+        path = Path(csv_path)
+        if not path.is_file():
             return []
-        with open(csv_path, encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
+        with path.open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
         if not rows:
             return []
-        ek = next((k for k in rows[0] if k.startswith(end_col)), None)
-        if not ek:
-            raise KeyError(f"Нет колонки {end_col} в {csv_path}")
-        return [float(row[ek]) for row in rows]
+        end_key = next((key for key in rows[0] if key.startswith(end_col)), None)
+        if end_key is None:
+            raise ValueError(f"No {end_col!r} column in {path}")
+        values = [float(row[end_key]) for row in rows]
+        if any(not math.isfinite(value) for value in values):
+            raise ValueError(f"Non-finite scene end timestamp in {path}")
+        if values[0] <= 0 or any(
+            right <= left for left, right in zip(values, values[1:])
+        ):
+            raise ValueError(f"Scene end timestamps must be positive and strictly increasing in {path}")
+        return values
 
     @staticmethod
     def _read_boundaries(csv_path, start_col="start", end_col="end"):
-        ends = SceneEvaluator._read_scene_ends(csv_path, end_col=end_col)
-        return ends[:-1]
+        return SceneEvaluator._read_scene_ends(csv_path, end_col=end_col)[:-1]
 
     @staticmethod
     def filter_preds_to_gt_range(pred_bounds, gt_bounds):
-        """Оставить предсказания не позже конца последней GT-сцены.
-
-        gt_bounds — end-времена сцен (достаточно передать одно число:
-        конец последней сцены). Границы в титрах после разметки не считаются.
-        """
+        """Remove predictions after the final annotated timestamp."""
         if not gt_bounds:
             return list(pred_bounds)
-        t_max = max(gt_bounds)
-        return [t for t in pred_bounds if t <= t_max]
+        end = max(gt_bounds)
+        return [time for time in pred_bounds if time <= end]
 
     @staticmethod
     def _load_shots(shots_path):
-        shots = []
-        if not Path(shots_path).exists():
-            return shots
-        with open(shots_path, encoding="utf-8") as f:
-            for r in csv.reader(f):
+        path = Path(shots_path)
+        if not path.is_file():
+            return []
+        values = []
+        with path.open(newline="", encoding="utf-8") as file:
+            for row in csv.reader(file):
                 try:
-                    shots.append(float(r[0]))
+                    value = float(row[0])
                 except (ValueError, IndexError):
-                    pass
-        return sorted(set(shots))
+                    continue
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError(f"Invalid shot timestamp in {path}: {value}")
+                values.append(value)
+        if any(right <= left for left, right in zip(values, values[1:])):
+            raise ValueError(f"Shot timestamps must be strictly increasing in {path}")
+        return values
 
     @staticmethod
     def _get_shot_idx(time, shots):
@@ -63,143 +73,191 @@ class SceneEvaluator:
         return idx if shots[idx] - time < time - shots[idx - 1] else idx - 1
 
     @staticmethod
-    def _reachable_mask(gt, shots, reach_tol_sec=1.0):
-        """True для GT-границ, у которых ближайший шот в пределах reach_tol_sec.
+    def _reachable_pairs(gt, shots, reach_tol_sec=1.0, scene_end=None):
+        """Return maximum one-to-one GT/cut matches within the annotated range."""
+        if not math.isfinite(float(reach_tol_sec)) or reach_tol_sec < 0:
+            raise ValueError("reach_tol_sec must be finite and >= 0")
+        cut_pairs = [
+            (index, float(time))
+            for index, time in enumerate(shots or [])
+            if index > 0 and (scene_end is None or float(time) <= scene_end)
+        ]
+        if not cut_pairs:
+            return []
 
-        None — шотов нет, достижимость неизвестна (вызывающий считает recall
-        по всем GT и ставит ceiling = 0).
-        """
-        if not shots:
-            return None
-        mask = []
-        for g in gt:
-            idx = SceneEvaluator._get_shot_idx(g, shots)
-            mask.append(abs(shots[idx] - g) <= reach_tol_sec)
-        return mask
+        ordered_gt = sorted(enumerate(gt), key=lambda item: item[1])
+        i = j = 0
+        pairs = []
+        while i < len(ordered_gt) and j < len(cut_pairs):
+            original_index, gt_time = ordered_gt[i]
+            cut_index, cut_time = cut_pairs[j]
+            delta = gt_time - cut_time
+            if abs(delta) <= reach_tol_sec:
+                pairs.append((original_index, cut_index))
+                i += 1
+                j += 1
+            elif delta < -reach_tol_sec:
+                i += 1
+            else:
+                j += 1
+        return pairs
 
+    @staticmethod
+    def _reachable_mask(gt, shots, reach_tol_sec=1.0, scene_end=None):
+        """Boolean mask from one-to-one matching to cuts inside the GT range."""
+        matched_indices = {
+            gt_index for gt_index, _ in SceneEvaluator._reachable_pairs(
+                gt, shots, reach_tol_sec, scene_end
+            )
+        }
+        return [index in matched_indices for index in range(len(gt))]
 
     def _match(self, pred, gt, shots, tol_shots=0, tol_sec=0.0):
-        tp = 0
-        matched_gt = set()
-
-        if shots:
-            pred_idx = [self._get_shot_idx(p, shots) for p in sorted(pred)]
-            gt_idx = [self._get_shot_idx(g, shots) for g in sorted(gt)]
-
-            for p_i in pred_idx:
-                best_j, best_d = None, 10 ** 9
-                for j, g_i in enumerate(gt_idx):
-                    if j in matched_gt:
-                        continue
-                    d = abs(p_i - g_i)
-                    if d < best_d:
-                        best_d, best_j = d, j
-                if best_d <= tol_shots:
-                    matched_gt.add(best_j)
-                    tp += 1
+        """Maximum-cardinality one-to-one matching on sorted 1D boundaries."""
+        if shots and tol_shots is not None:
+            pred_values = [
+                self._get_shot_idx(value, shots) for value in sorted(pred)
+            ]
+            gt_values = [
+                self._get_shot_idx(value, shots) for value in sorted(gt)
+            ]
+            tolerance = tol_shots
         else:
-            for p in sorted(pred):
-                best_j, best_d = None, 10 ** 9
-                for j, g in enumerate(sorted(gt)):
-                    if j in matched_gt:
-                        continue
-                    d = abs(p - g)
-                    if d < best_d:
-                        best_d, best_j = d, j
-                if best_d <= tol_sec:
-                    matched_gt.add(best_j)
-                    tp += 1
+            pred_values = sorted(pred)
+            gt_values = sorted(gt)
+            tolerance = tol_sec
+
+        i = j = tp = 0
+        while i < len(pred_values) and j < len(gt_values):
+            delta = pred_values[i] - gt_values[j]
+            if abs(delta) <= tolerance:
+                tp += 1
+                i += 1
+                j += 1
+            elif delta < -tolerance:
+                i += 1
+            else:
+                j += 1
 
         fp = len(pred) - tp
         fn = len(gt) - tp
         return tp, fp, fn
 
-    def score(self, pred_bounds, gt_bounds, shots,
-              tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0, scene_end=None):
-        """Одна пара предсказание/разметка.
+    def score(
+        self, pred_bounds, gt_bounds, shots,
+        tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0, scene_end=None,
+    ):
+        if tol_shots is not None:
+            if int(tol_shots) != tol_shots or tol_shots < 0:
+                raise ValueError("tol_shots must be a non-negative integer or None")
+        if not math.isfinite(float(tol_sec)) or tol_sec < 0:
+            raise ValueError("tol_sec must be finite and >= 0")
+        if reach_tol_sec is not None and (
+            not math.isfinite(float(reach_tol_sec)) or reach_tol_sec < 0
+        ):
+            raise ValueError("reach_tol_sec must be finite, >= 0, or None")
 
-        scene_end: конец последней GT-сцены. Предсказания позже него
-        (титры) не входят в precision. None — не обрезать.
-        reach_tol_sec is None — recall по всем GT (старое поведение).
-        Если шотов нет, reachability неизвестна: recall по всем GT, ceiling = 0.
-        """
-        pred_bounds = list(pred_bounds)
-        gt_bounds = list(gt_bounds)
+        pred_bounds = [float(value) for value in pred_bounds]
+        gt_bounds = [float(value) for value in gt_bounds]
+        shots = [float(value) for value in shots]
+        if any(
+            not math.isfinite(value) or value < 0
+            for value in pred_bounds + gt_bounds + shots
+        ):
+            raise ValueError("All timestamps must be finite and non-negative")
+        if any(right <= left for left, right in zip(shots, shots[1:])):
+            raise ValueError("Shot timestamps must be strictly increasing")
+
         if scene_end is not None:
+            scene_end = float(scene_end)
+            if not math.isfinite(scene_end) or scene_end <= 0:
+                raise ValueError("scene_end must be finite and positive")
             pred_bounds = self.filter_preds_to_gt_range(pred_bounds, [scene_end])
 
-        mask = self._reachable_mask(gt_bounds, shots, reach_tol_sec) \
-            if reach_tol_sec is not None else None
         if reach_tol_sec is None:
-            gt_reach = list(gt_bounds)
-            n_reach = len(gt_bounds)
+            gt_reachable = list(gt_bounds)
+            n_reachable = len(gt_bounds)
             ceiling = 1.0 if gt_bounds else 0.0
-        elif mask is None:
-            gt_reach = list(gt_bounds)
-            n_reach = 0
-            ceiling = 0.0
         else:
-            gt_reach = [g for g, m in zip(gt_bounds, mask) if m]
-            n_reach = len(gt_reach)
-            ceiling = (n_reach / len(gt_bounds)) if gt_bounds else 0.0
+            mask = self._reachable_mask(
+                gt_bounds, shots, reach_tol_sec, scene_end=scene_end
+            )
+            gt_reachable = [
+                boundary for boundary, reachable in zip(gt_bounds, mask)
+                if reachable
+            ]
+            n_reachable = len(gt_reachable)
+            ceiling = n_reachable / len(gt_bounds) if gt_bounds else 0.0
 
-        tp, fp, fn = self._match(pred_bounds, gt_reach, shots, tol_shots, tol_sec)
+        tp, fp, fn = self._match(
+            pred_bounds, gt_reachable, shots, tol_shots, tol_sec
+        )
         tp_all, fp_all, fn_all = self._match(
             pred_bounds, gt_bounds, shots, tol_shots, tol_sec
         )
 
-        p = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        r = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1 = 2 * p * r / (p + r) if (p + r) > 0 else 0.0
-
-        p_all = tp_all / (tp_all + fp_all) if (tp_all + fp_all) > 0 else 0.0
-        r_all = tp_all / (tp_all + fn_all) if (tp_all + fn_all) > 0 else 0.0
-        f1_all = 2 * p_all * r_all / (p_all + r_all) if (p_all + r_all) > 0 else 0.0
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall)
+            if precision + recall else 0.0
+        )
+        precision_all = tp_all / (tp_all + fp_all) if tp_all + fp_all else 0.0
+        recall_all = tp_all / (tp_all + fn_all) if tp_all + fn_all else 0.0
+        f1_all = (
+            2 * precision_all * recall_all / (precision_all + recall_all)
+            if precision_all + recall_all else 0.0
+        )
 
         return {
-            "precision": p, "recall": r, "f1": f1,
+            "precision": precision, "recall": recall, "f1": f1,
             "tp": tp, "fp": fp, "fn": fn,
-            "n_gt_reachable": n_reach,
-            "ceiling": ceiling,
-            "precision_all": p_all, "recall_all": r_all, "f1_all": f1_all,
-            "tp_all": tp_all, "fp_all": fp_all, "fn_all": fn_all,
-            "n_gt": len(gt_bounds),
-            "n_pred": len(pred_bounds),
-            "has_shots": bool(shots),
+            "n_gt_reachable": n_reachable, "ceiling": ceiling,
+            "precision_all": precision_all, "recall_all": recall_all,
+            "f1_all": f1_all, "tp_all": tp_all, "fp_all": fp_all,
+            "fn_all": fn_all, "n_gt": len(gt_bounds),
+            "n_pred": len(pred_bounds), "has_shots": bool(shots),
         }
 
-    def evaluate_all(self, gt_dir, pred_dir, shots_dir,
-                     tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0,
-                     clip_preds=True):
-        """
-        reach_tol_sec:
-            порог «достижимости» GT-границы (сек). GT достижима, если рядом
-            есть шот в пределах этого порога.
-            None — не фильтровать (старое поведение, recall по всем GT).
-        clip_preds:
-            отбросить предсказания позже конца последней GT-сцены
-            (титры после разметки не входят в FP).
-        """
-        gt_dir, pred_dir, shots_dir = Path(gt_dir), Path(pred_dir), Path(shots_dir)
-        results = {}
+    def evaluate_all(
+        self, gt_dir, pred_dir, shots_dir,
+        tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0, clip_preds=True,
+    ):
+        gt_dir, pred_dir, shots_dir = map(Path, (gt_dir, pred_dir, shots_dir))
+        if not gt_dir.is_dir():
+            raise FileNotFoundError(f"Ground-truth directory not found: {gt_dir}")
 
+        results = {}
         for gt_path in sorted(gt_dir.glob("*.csv")):
             video = gt_path.stem
             pred_path = pred_dir / f"{video}_data.csv"
             shots_path = shots_dir / f"{video}_shots.csv"
 
-            scene_ends = self._read_scene_ends(str(gt_path))
+            if not pred_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing predictions for {video}: {pred_path}. "
+                    "Refusing to interpret a missing result as zero detected boundaries."
+                )
+            if not shots_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing shot timestamps for {video}: {shots_path}. "
+                    "Shot-index evaluation requires the detector output."
+                )
+
+            scene_ends = self._read_scene_ends(gt_path)
+            if not scene_ends:
+                raise ValueError(f"Ground-truth file has no scene rows: {gt_path}")
             gt_bounds = scene_ends[:-1]
-            shots = self._load_shots(str(shots_path))
-            pred_bounds = (
-                self._read_boundaries(str(pred_path), "start", "end")
-                if pred_path.exists() else []
-            )
-            scene_end = scene_ends[-1] if (clip_preds and scene_ends) else None
+            shots = self._load_shots(shots_path)
+            if not shots:
+                raise ValueError(
+                    f"Missing shot timestamps for {video}: {shots_path}"
+                )
+            pred_bounds = self._read_boundaries(pred_path)
+            scene_end = scene_ends[-1] if clip_preds and scene_ends else None
             results[video] = self.score(
                 pred_bounds, gt_bounds, shots,
                 tol_shots=tol_shots, tol_sec=tol_sec,
                 reach_tol_sec=reach_tol_sec, scene_end=scene_end,
             )
-
         return results

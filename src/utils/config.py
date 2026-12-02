@@ -1,53 +1,39 @@
 from dataclasses import dataclass, field
 from pathlib import Path
+import math
 import yaml
 
 
 @dataclass
 class HSVConfig:
     scale: float = 0.5
-    frame_step: int = 5
     h_bins: int = 8
     s_bins: int = 8
     v_bins: int = 8
 
 
 @dataclass
-class ClipConfig:
-    frame_step: int = 30
-
-
-@dataclass
-class DinoConfig:
-    frame_step: int = 30
-
-
-@dataclass
 class SignatureConfig:
     hsv: HSVConfig = field(default_factory=HSVConfig)
-    clip: ClipConfig = field(default_factory=ClipConfig)
-    dino: DinoConfig = field(default_factory=DinoConfig)
 
 
 @dataclass
 class ThresholdConfig:
-    hsv: float = 0.6
-    clip: float = 0.75
-    dino: float = 0.75
+    hsv: float = 0.40
+    clip: float = 0.60
+    dino: float = 0.40
 
 
 @dataclass
 class GroupingConfig:
     threshold: ThresholdConfig = field(default_factory=ThresholdConfig)
-    lookback: int = 5
-    min_duration: float = 5.0
-    k: float = 1.0
+    lookback: int = 3
+    min_distance: int = 1
 
 
 @dataclass
 class PathsConfig:
     raw: str = "data/raw"
-
 
 
 @dataclass
@@ -68,29 +54,34 @@ class Config:
 
 
 def _build(dc, data):
-    """Рекурсивно строит dataclass из словаря."""
     if not isinstance(data, dict):
-        return data
-    fields = dc.__dataclass_fields__
+        raise TypeError(f"Expected mapping for {dc.__name__}")
     kwargs = {}
-    for k, v in data.items():
-        if k in fields:
-            ftype = fields[k].type
-            if hasattr(ftype, "__dataclass_fields__"):
-                kwargs[k] = _build(ftype, v)
-            else:
-                kwargs[k] = v
+    unknown = set(data) - set(dc.__dataclass_fields__)
+    if unknown:
+        raise ValueError(f"Unknown {dc.__name__} keys: {sorted(unknown)}")
+    for key, value in data.items():
+        field_type = dc.__dataclass_fields__[key].type
+        if hasattr(field_type, "__dataclass_fields__"):
+            kwargs[key] = _build(field_type, value)
+        else:
+            kwargs[key] = value
     return dc(**kwargs)
 
 
 def load_config(path: str | Path = "config.yaml") -> Config:
     path = Path(path)
-    if not path.exists():
-        print(f"[config] {path} не найден, использую дефолты")
-        return Config()
+    if not path.is_file():
+        raise FileNotFoundError(f"Config file not found: {path}")
+    with path.open(encoding="utf-8") as file:
+        data = yaml.safe_load(file) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Top-level config must be a mapping: {path}")
 
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    allowed = set(Config.__dataclass_fields__)
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValueError(f"Unknown top-level config keys: {sorted(unknown)}")
 
     cfg = Config()
     if "paths" in data:
@@ -103,4 +94,33 @@ def load_config(path: str | Path = "config.yaml") -> Config:
         cfg.grouping = _build(GroupingConfig, data["grouping"])
     if "logging" in data:
         cfg.logging = LoggingConfig(**data["logging"])
+
+    if not isinstance(cfg.paths.raw, str) or not cfg.paths.raw.strip():
+        raise ValueError("paths.raw must be a non-empty path string")
+    if not isinstance(cfg.video_exts, list) or not cfg.video_exts:
+        raise ValueError("video_exts must be a non-empty list")
+    if any(not isinstance(ext, str) or not ext.startswith(".") for ext in cfg.video_exts):
+        raise ValueError("Every video extension must be a string beginning with '.'")
+
+    hsv = cfg.signature.hsv
+    if not math.isfinite(float(hsv.scale)) or not 0 < hsv.scale <= 1:
+        raise ValueError("signature.hsv.scale must be in (0, 1]")
+    if min(hsv.h_bins, hsv.s_bins, hsv.v_bins) < 1:
+        raise ValueError("HSV histogram bin counts must be positive")
+
+    thresholds = cfg.grouping.threshold
+    if not 0 <= thresholds.hsv <= 1:
+        raise ValueError("grouping.threshold.hsv must be in [0, 1]")
+    if not -1 <= thresholds.clip <= 1:
+        raise ValueError("grouping.threshold.clip must be in [-1, 1]")
+    if not -1 <= thresholds.dino <= 1:
+        raise ValueError("grouping.threshold.dino must be in [-1, 1]")
+    if cfg.grouping.lookback < 1 or cfg.grouping.min_distance < 1:
+        raise ValueError("Grouping lookback and min_distance must be >= 1")
+
+    allowed_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+    if cfg.logging.level.upper() not in allowed_levels:
+        raise ValueError(f"Invalid logging.level: {cfg.logging.level}")
+    if cfg.logging.file is not None and not isinstance(cfg.logging.file, str):
+        raise ValueError("logging.file must be a string or null")
     return cfg

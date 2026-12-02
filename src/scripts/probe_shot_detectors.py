@@ -1,17 +1,12 @@
-"""Сравнение ContentDetector с AdaptiveDetector и детектором затемнений.
-
-Считает, сколько GT-границ попадает в 1 с от склейки. Кэш data/shots не трогает:
-результаты пишет в results/shot_probe/.
-"""
+"""Compare shot-boundary reachability for content, adaptive and fade detectors."""
 import argparse
 import csv
 import sys
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
-sys.stderr.reconfigure(encoding="utf-8")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(PROJECT_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.matchs.matchs_bound import SceneEvaluator
 from src.scene_detect import make_detector
@@ -26,54 +21,62 @@ REACH = 1.0
 
 
 def find_video(stem: str) -> Path:
-    for ext in EXTS:
-        path = RAW_DIR / f"{stem}{ext}"
-        if path.exists():
-            return path
-    raise FileNotFoundError(stem)
+    matches = [
+        RAW_DIR / f"{stem}{extension}"
+        for extension in EXTS
+        if (RAW_DIR / f"{stem}{extension}").is_file()
+    ]
+    if len(matches) > 1:
+        raise RuntimeError(f"Multiple raw video files found for {stem}: {matches}")
+    if not matches:
+        raise FileNotFoundError(f"Raw video not found for {stem}")
+    return matches[0]
 
 
 def shot_times_from_scenes(scenes) -> list[float]:
+    # Only starts of scenes after the first scene are actual cut candidates.
     times = []
-    for start, end in scenes:
-        a = float(start.seconds) if hasattr(start, "seconds") else float(start)
-        b = float(end.seconds) if hasattr(end, "seconds") else float(end)
-        times.append(a)
-        if b > a:
-            times.append(b)
+    for start, _ in list(scenes)[1:]:
+        value = float(start.get_seconds()) if hasattr(start, "get_seconds") else (
+            float(start.seconds) if hasattr(start, "seconds") else float(start)
+        )
+        times.append(value)
     return sorted(set(times))
 
 
 def load_content_times(stem: str) -> list[float]:
     path = SHOTS_DIR / f"{stem}_shots.csv"
-    out = []
-    with open(path, encoding="utf-8") as f:
-        for row in csv.reader(f):
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    values = []
+    with path.open(newline="", encoding="utf-8") as file:
+        for row in csv.reader(file):
             try:
-                out.append(float(row[0]))
+                value = float(row[0])
             except (ValueError, IndexError):
-                pass
-    return sorted(set(out))
+                continue
+            if value > 1e-9:
+                values.append(value)
+    return sorted(set(values))
 
 
-def unreachable(gt, shots, tol=REACH) -> int:
+def unreachable(gt, shot_times, annotated_end, tolerance=REACH) -> int:
     if not gt:
         return 0
-    mask = SceneEvaluator._reachable_mask(gt, shots, tol)
-    if mask is None:
-        return len(gt)
-    return sum(1 for m in mask if not m)
-
+    # Detector output contains actual cuts only; prepend the initial frame.
+    mask = SceneEvaluator._reachable_mask(
+        gt, [0.0, *shot_times], tolerance, scene_end=annotated_end
+    )
+    return sum(not reachable for reachable in mask)
 
 def run_detector(video: Path, name: str):
     scenes = detect(str(video), make_detector(name), show_progress=True)
     times = shot_times_from_scenes(scenes)
-    out = OUT_DIR / f"{video.stem}_{name}.csv"
-    with out.open("w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["time"])
-        for t in times:
-            w.writerow([f"{t:.3f}"])
+    out_path = OUT_DIR / f"{video.stem}_{name}.csv"
+    with out_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["time"])
+        writer.writerows([[f"{time:.3f}"] for time in times])
     return times
 
 
@@ -83,23 +86,38 @@ def main():
     parser.add_argument("--detectors", nargs="+", default=["adaptive", "fade"])
     args = parser.parse_args()
 
-    ev = SceneEvaluator()
+    evaluator = SceneEvaluator()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"{'film':<28} {'det':<22} {'times':>6} {'gt':>4} {'unreach':>8}")
+    print(f"{'film':<28} {'detector':<22} {'cuts':>6} {'gt':>4} {'unreach':>8}")
 
     for stem in args.videos:
-        ends = ev._read_scene_ends(str(GT_DIR / f"{stem}.csv"))
-        gt = ends[:-1]
+        gt_ends = evaluator._read_scene_ends(GT_DIR / f"{stem}.csv")
+        if not gt_ends:
+            raise ValueError(f"Missing/empty GT for {stem}")
+        gt = gt_ends[:-1]
+        annotated_end = gt_ends[-1]
         content = load_content_times(stem)
-        sets = {"content": content}
+        detector_sets = {"content": content}
         video = find_video(stem)
-        for name in args.detectors:
-            sets[name] = run_detector(video, name)
-        sets["content+fade"] = sorted(set(content) | set(sets.get("fade", [])))
-        sets["content+adaptive"] = sorted(set(content) | set(sets.get("adaptive", [])))
-        for name, times in sets.items():
-            bad = unreachable(gt, times)
-            print(f"{stem:<28} {name:<22} {len(times):6d} {len(gt):4d} {bad:8d}")
+        for detector_name in args.detectors:
+            detector_sets[detector_name] = run_detector(video, detector_name)
+
+        if "fade" in detector_sets:
+            detector_sets["content+fade"] = sorted(set(content) | set(detector_sets["fade"]))
+        if "adaptive" in detector_sets:
+            detector_sets["content+adaptive"] = sorted(
+                set(content) | set(detector_sets["adaptive"])
+            )
+
+        for detector_name, times in detector_sets.items():
+            annotated_times = [
+                time for time in times if time <= annotated_end
+            ]
+            missing = unreachable(gt, annotated_times, annotated_end)
+            print(
+                f"{stem:<28} {detector_name:<22} {len(annotated_times):6d} "
+                f"{len(gt):4d} {missing:8d}"
+            )
 
 
 if __name__ == "__main__":

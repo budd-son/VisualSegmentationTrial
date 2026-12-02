@@ -19,6 +19,8 @@ env/
 # Данные (видео и кэши — слишком тяжёлые для git)
 data/raw/
 data/speech/
+data/signatures_cache/
+data/shots/*.meta.json
 data/old/
 experiments/rai_scuola/raw
 experiments/rai_scuola/speech
@@ -31,6 +33,8 @@ experiments/rai_scuola/speech
 *.webm
 *.flv
 *.pkl
+*.npz
+*.tmp
 *.safetensors
 *.ckpt
 *.pth
@@ -49,3 +53,7 @@ Thumbs.db
 !results/logs/
 !results/*.png
 !results/*.txt
+
+# Generated prediction/cache artifacts (keep local for analysis, not in git)
+results/loo_predictions/
+results/shot_probe/
