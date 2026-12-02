@@ -2,69 +2,90 @@ import sys
 import matplotlib.pyplot as plt
 import numpy as np
 from pathlib import Path
-from matplotlib.lines import Line2D
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(PROJECT_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.matchs.matchs_bound import SceneEvaluator
 
 
 class ScenePlotter:
     def __init__(self, data_dir: Path):
-        self.data_dir = data_dir
-        self.gt_dir = data_dir / "ground_truth"
-        self.shots_dir = data_dir / "shots"
+        self.data_dir = Path(data_dir)
+        self.gt_dir = self.data_dir / "ground_truth"
+        self.shots_dir = self.data_dir / "shots"
 
-    def plot(self, tolerance=0, save_path="plot.png"):
+    def plot(
+        self, tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0,
+        label=None, save_path="plot.png",
+    ):
         methods = {}
-        for p in sorted(self.data_dir.glob("result_*")):
-            if p.is_dir() and any(p.glob("*_data.csv")):
-                methods[p.name.replace("result_", "")] = str(p)
+        for path in sorted(self.data_dir.glob("result_*")):
+            if path.is_dir() and any(path.glob("*_data.csv")):
+                methods[path.name.removeprefix("result_")] = str(path)
+        if not methods:
+            raise RuntimeError(f"No result directories found in {self.data_dir}")
 
-        if not methods: return
-
-        ev = SceneEvaluator()
+        evaluator = SceneEvaluator()
         points = {}
         for name, pred_dir in methods.items():
-            res = ev.evaluate_all(str(self.gt_dir), pred_dir, str(self.shots_dir), tol_shots=tolerance)
-            tp = sum(r["tp"] for r in res.values())
-            fp = sum(r["fp"] for r in res.values())
-            fn = sum(r["fn"] for r in res.values())
-            p = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-            r = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-            if p > 0 or r > 0:
-                points[name] = (p, r)
+            results = evaluator.evaluate_all(
+                str(self.gt_dir), pred_dir, str(self.shots_dir),
+                tol_shots=tol_shots, tol_sec=tol_sec,
+                reach_tol_sec=reach_tol_sec,
+            )
+            tp = sum(row["tp"] for row in results.values())
+            fp = sum(row["fp"] for row in results.values())
+            fn = sum(row["fn"] for row in results.values())
+            precision = tp / (tp + fp) if tp + fp else 0.0
+            recall = tp / (tp + fn) if tp + fn else 0.0
+            if precision > 0 or recall > 0:
+                points[name] = (precision, recall)
 
-        if not points: return
+        if not points:
+            raise RuntimeError("No non-zero PR points to plot")
 
-        fig, ax = plt.subplots(figsize=(12, 8))
-        r_vals = np.linspace(0.01, 1.0, 200)
-        for f1 in [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]:
-            p_vals = (f1 * r_vals) / (2 * r_vals - f1)
-            mask = (p_vals >= 0.0) & (p_vals <= 1.05)
-            ax.plot(r_vals[mask], p_vals[mask], color='lightgray', linestyle='--', alpha=0.7)
-            idx = np.where((r_vals[mask] > 0.85) & (p_vals[mask] > 0.05))[0]
-            if len(idx) > 0:
-                ax.text(0.88, p_vals[mask][idx[-1]], f'F1 = {f1}', color='gray', fontsize=9)
+        fig, ax = plt.subplots(figsize=(11, 7))
+        recall_grid = np.linspace(0.01, 1.0, 300)
+        for f1 in (0.2, 0.3, 0.4, 0.5, 0.6):
+            denominator = 2 * recall_grid - f1
+            precision_grid = np.divide(
+                f1 * recall_grid, denominator,
+                out=np.full_like(recall_grid, np.nan),
+                where=denominator > 0,
+            )
+            mask = (precision_grid >= 0.0) & (precision_grid <= 1.05)
+            ax.plot(
+                recall_grid[mask], precision_grid[mask],
+                color="lightgray", linestyle="--", alpha=0.7,
+            )
 
-        colors = ['dodgerblue', 'navy', 'purple', 'limegreen', 'coral', 'tomato']
-        markers = ['*', 'p', 'D', 's', 'o', '^']
+        markers = ["o", "s", "^", "D", "P", "X", "v"]
+        for index, (name, (precision, recall)) in enumerate(sorted(points.items())):
+            ax.scatter(
+                recall, precision, s=100, marker=markers[index % len(markers)],
+                edgecolor="black", zorder=5, label=name,
+            )
+            ax.annotate(
+                name, (recall, precision), xytext=(7, 7),
+                textcoords="offset points", fontsize=9,
+            )
 
-        for i, (name, (p, r)) in enumerate(sorted(points.items())):
-            size = 200 if markers[i % len(markers)] == '*' else 100
-            ax.scatter(r, p, color=colors[i % len(colors)], s=size,
-                       marker=markers[i % len(markers)], edgecolor='black', zorder=5)
-            ax.annotate(name, (r, p), xytext=(8, 8), textcoords='offset points', fontsize=10)
-
-        ax.set_xlim(-0.05, 1.05)
-        ax.set_ylim(0.0, 1.1)
-        ax.set_xlabel('Recall (полнота)', fontsize=13)
-        ax.set_ylabel('Precision (точность)', fontsize=13)
-        ax.set_title(f'PR-кривая (Допуск ±{tolerance} шот)', fontsize=15)
-        ax.grid(True, alpha=0.3)
-
-        plt.tight_layout()
-        plt.savefig(save_path, dpi=300)
-        plt.show()
-        plt.close()
+        if label is None:
+            label = (
+                f"0 shot tolerance" if tol_shots is not None
+                else f"±{tol_sec:g} seconds"
+            )
+        ax.set_xlim(0, 1.02)
+        ax.set_ylim(0, 1.02)
+        ax.set_xlabel("Recall")
+        ax.set_ylabel("Precision")
+        ax.set_title(f"In-sample PR points — {label}")
+        ax.grid(alpha=0.3)
+        ax.legend()
+        fig.tight_layout()
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_path, dpi=160)
+        plt.close(fig)
