@@ -7,9 +7,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.histogram_method.shot_signature import shot_signature
 from src.histogram_method.group_by_hist import group_shots_by_hist
-from src.histogram_method.centering import center_embeddings
+from src.histogram_method.signature_cache import get_signatures
 from src.scene_detect import detect_scenes
 from src.utils.config import load_config
 from src.utils.io_util import save_scenes, ensure_dir
@@ -42,37 +41,11 @@ def process_one(video_path, out_dir, cfg, method="hsv"):
     if not shots:
         raise RuntimeError(f"{stem}: shot detector returned no shots")
 
-    if method == "hsv":
-        h = cfg.signature.hsv
-        sig_kwargs = dict(
-            scale=h.scale, h_bins=h.h_bins, s_bins=h.s_bins, v_bins=h.v_bins,
-        )
-    elif method in ("clip", "dino"):
-        sig_kwargs = {}
-    else:
+    if method not in ("hsv", "clip", "dino"):
         raise ValueError(f"Unknown method: {method}")
-
-    shots_with_sigs = shot_signature(
-        str(video_path), shots, method=method, **sig_kwargs
+    shots_with_sigs = get_signatures(
+        video_path, shots, method, cfg, DATA / "signatures_cache"
     )
-    if len(shots_with_sigs) != len(shots):
-        raise RuntimeError(
-            f"{stem}/{method}: signatures count {len(shots_with_sigs)} "
-            f"does not match detected shots count {len(shots)}"
-        )
-
-    missing = [
-        index for index, shot in enumerate(shots_with_sigs)
-        if not shot.get("signature")
-    ]
-    if missing:
-        raise RuntimeError(
-            f"{stem}/{method}: empty signatures at shot indices {missing[:20]}. "
-            "Check the video/shot cache; invalid shots are not silently dropped."
-        )
-
-    if method in ("clip", "dino"):
-        shots_with_sigs = center_embeddings(shots_with_sigs, method)
 
     threshold = getattr(cfg.grouping.threshold, method)
     scenes = group_shots_by_hist(
