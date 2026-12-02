@@ -26,6 +26,8 @@ def get_all_metrics(tolerance=0, tol_sec=0.0, reach_tol_sec=1.0):
     evaluator = SceneEvaluator()
     results = {}
     expected_videos = [path.stem for path in gt_dir.glob("*.csv")]
+    if not expected_videos:
+        raise RuntimeError(f"No ground-truth CSV files found in {gt_dir}")
     for method, prediction_dir in methods.items():
         prediction_path = Path(prediction_dir)
         missing = [
