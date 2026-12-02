@@ -21,11 +21,16 @@ REACH = 1.0
 
 
 def find_video(stem: str) -> Path:
-    for extension in EXTS:
-        path = RAW_DIR / f"{stem}{extension}"
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f"Raw video not found for {stem}")
+    matches = [
+        RAW_DIR / f"{stem}{extension}"
+        for extension in EXTS
+        if (RAW_DIR / f"{stem}{extension}").is_file()
+    ]
+    if len(matches) > 1:
+        raise RuntimeError(f"Multiple raw video files found for {stem}: {matches}")
+    if not matches:
+        raise FileNotFoundError(f"Raw video not found for {stem}")
+    return matches[0]
 
 
 def shot_times_from_scenes(scenes) -> list[float]:
