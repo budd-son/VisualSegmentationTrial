@@ -5,7 +5,6 @@
 точку из config.yaml.
 """
 import csv
-import pickle
 import sys
 from pathlib import Path
 
@@ -18,6 +17,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.histogram_method.group_by_hist import group_shots_by_hist
+from src.histogram_method.signature_cache import get_signatures
+from src.scene_detect import detect_scenes
 from src.matchs.matchs_bound import SceneEvaluator
 from src.utils.config import load_config
 
@@ -39,12 +40,20 @@ CONFIG_THR = {"hsv": CFG.grouping.threshold.hsv,
               "dino": CFG.grouping.threshold.dino}
 
 
+def find_video(video: str):
+    raw_dir = Path(CFG.paths.raw)
+    if not raw_dir.is_absolute():
+        raw_dir = PROJECT_ROOT / raw_dir
+    for path in sorted(raw_dir.glob(f"{video}.*")):
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"Raw video not found: {video}")
+
+
 def load_sigs(video: str, method: str):
-    path = CACHE_DIR / f"{video}_{method}.pkl"
-    if not path.exists():
-        return None
-    with open(path, "rb") as f:
-        return pickle.load(f)
+    video_path = find_video(video)
+    shot_records = detect_scenes(str(video_path))
+    return get_signatures(video_path, shot_records, method, CFG, CACHE_DIR)
 
 
 def load_shot_times(video: str):
@@ -89,8 +98,12 @@ def main():
         sigs = {}
         for v in videos:
             loaded = load_sigs(v["name"], method)
-            if loaded:
-                sigs[v["name"]] = loaded
+            if len(loaded) != len(v["shots"]):
+                raise ValueError(
+                    f"{v['name']}/{method}: signature count {len(loaded)} "
+                    f"does not match shot timestamp count {len(v['shots'])}"
+                )
+            sigs[v["name"]] = loaded
         print(f"\n===== {method}  (сигнатуры {len(sigs)}/{len(videos)}) =====")
         print(f"{'thr':>6} {'P':>6} {'R':>6} {'F1':>6} {'pred':>6} {'tp':>5} {'fp':>5} {'fn':>5}  zero")
         best = None
