@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import pickle
 import sys
 from pathlib import Path
 
@@ -19,20 +18,17 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.histogram_method.group_by_hist import boundary_scores, select_boundaries
+from src.histogram_method.signature_cache import get_signatures
+from src.scene_detect import detect_scenes
 from src.matchs.matchs_bound import SceneEvaluator
+from src.utils.config import load_config
 
 
-def _load_signatures(cache_dir, video, method):
-    path = Path(cache_dir) / f"{video}_{method}.pkl"
-    if not path.is_file():
-        return None
-    with path.open("rb") as file:
-        signatures = pickle.load(file)
-    if not isinstance(signatures, list):
-        raise ValueError(f"Unsupported signature cache format: {path}")
-    if any(not shot.get("signature") for shot in signatures):
-        raise ValueError(f"Empty shot signature in {path}")
-    return signatures
+def _find_video(raw_dir, video):
+    for path in sorted(Path(raw_dir).glob(f"{video}.*")):
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"Raw video not found for {video} in {raw_dir}")
 
 
 def _predicted_boundaries(shots, scores, threshold, min_distance):
@@ -43,7 +39,8 @@ def _predicted_boundaries(shots, scores, threshold, min_distance):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", choices=["ovsd", "rai"], default="ovsd")
-    parser.add_argument("--cache", required=True, help="directory with per-film signature pickle files")
+    parser.add_argument("--cache", required=True, help="versioned signature-cache directory")
+    parser.add_argument("--raw-dir", default=None, help="raw videos directory; defaults to dataset raw directory")
     parser.add_argument("--reach", type=float, default=1.0)
     parser.add_argument("--window", type=int, default=3)
     parser.add_argument("--exclude", nargs="*", default=[])
@@ -58,6 +55,10 @@ def main():
     dataset_dir = (PROJECT_ROOT / "data") if args.dataset == "ovsd" else (PROJECT_ROOT / "experiments" / "rai_scuola")
     gt_dir = dataset_dir / "ground_truth"
     shots_dir = dataset_dir / "shots"
+    raw_dir = Path(args.raw_dir) if args.raw_dir else dataset_dir / "raw"
+    if not raw_dir.is_absolute():
+        raw_dir = PROJECT_ROOT / raw_dir
+    config = load_config(PROJECT_ROOT / "config.yaml")
     if not gt_dir.is_dir():
         raise FileNotFoundError(gt_dir)
 
@@ -85,11 +86,11 @@ def main():
         film_data = []
         print(f"\n===== {method.upper()} =====")
         for video in videos:
-            signatures = _load_signatures(args.cache, video, method)
-            if signatures is None:
-                raise FileNotFoundError(
-                    f"Missing signature cache for {video}/{method} in {args.cache}"
-                )
+            video_path = _find_video(raw_dir, video)
+            shot_records = detect_scenes(str(video_path))
+            signatures = get_signatures(
+                video_path, shot_records, method, config, args.cache
+            )
             shot_times = evaluator._load_shots(
                 shots_dir / f"{video}_shots.csv"
             )
