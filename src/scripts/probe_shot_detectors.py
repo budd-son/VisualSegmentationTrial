@@ -91,6 +91,7 @@ def main():
         if not gt_ends:
             raise ValueError(f"Missing/empty GT for {stem}")
         gt = gt_ends[:-1]
+        annotated_end = gt_ends[-1]
         content = load_content_times(stem)
         detector_sets = {"content": content}
         video = find_video(stem)
@@ -105,7 +106,7 @@ def main():
             )
 
         for detector_name, times in detector_sets.items():
-            missing = unreachable(gt, times)
+            missing = unreachable(gt, times, annotated_end)
             print(
                 f"{stem:<28} {detector_name:<22} {len(times):6d} "
                 f"{len(gt):4d} {missing:8d}"
