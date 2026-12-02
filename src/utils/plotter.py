@@ -29,7 +29,14 @@ class ScenePlotter:
 
         evaluator = SceneEvaluator()
         points = {}
+        expected_videos = [path.stem for path in self.gt_dir.glob("*.csv")]
         for name, pred_dir in methods.items():
+            missing = [
+                video for video in expected_videos
+                if not (Path(pred_dir) / f"{video}_data.csv").is_file()
+            ]
+            if missing:
+                raise FileNotFoundError(f"{name}: missing predictions for {missing}")
             results = evaluator.evaluate_all(
                 str(self.gt_dir), pred_dir, str(self.shots_dir),
                 tol_shots=tol_shots, tol_sec=tol_sec,
