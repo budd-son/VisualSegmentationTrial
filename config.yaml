@@ -12,14 +12,9 @@ video_exts:
 signature:
   hsv:
     scale: 0.5
-    frame_step: 5
     h_bins: 8
     s_bins: 8
     v_bins: 8
-  clip:
-    frame_step: 10
-  dino:
-    frame_step: 10
 
 grouping:
   threshold:
