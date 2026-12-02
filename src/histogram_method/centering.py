@@ -1,41 +1,56 @@
+"""Per-film centering for semantic frame embeddings."""
+from __future__ import annotations
+
 import numpy as np
 
 
 def center_embeddings(shots_with_sigs, method):
-    """
-    Вычитает средний эмбеддинг по фильму из каждого вектора и нормирует.
-    Работает только для CLIP и DINO.
+    """Subtract the film-wide mean embedding and L2-normalize each frame.
+
+    This operation is unsupervised and must never read GT labels.
     """
     if method == "hsv":
         return shots_with_sigs
+    if method not in ("clip", "dino"):
+        raise ValueError(f"Unknown embedding method: {method}")
+    if not shots_with_sigs:
+        raise ValueError("Cannot center an empty shot list")
 
-    # 1. Собираем все эмбеддинги со всех кадров
-    all_embs = []
-    for shot in shots_with_sigs:
-        if shot["signature"]:
-            all_embs.extend(shot["signature"])
+    normalized_shots = []
+    all_vectors = []
+    dimension = None
 
-    if not all_embs:
-        return shots_with_sigs
+    for shot_index, shot in enumerate(shots_with_sigs):
+        signature = shot.get("signature")
+        if signature is None:
+            raise ValueError(f"Missing {method} signature for shot {shot_index}")
+        array = np.asarray(signature, dtype=np.float32)
+        if array.ndim == 1:
+            array = array.reshape(1, -1)
+        if array.ndim != 2 or array.shape[0] == 0:
+            raise ValueError(
+                f"Invalid {method} signature shape for shot {shot_index}: {array.shape}"
+            )
+        if not np.isfinite(array).all():
+            raise ValueError(f"Non-finite {method} embedding in shot {shot_index}")
+        if dimension is None:
+            dimension = array.shape[1]
+        elif array.shape[1] != dimension:
+            raise ValueError(
+                f"Inconsistent {method} embedding dimensions: "
+                f"{dimension} and {array.shape[1]}"
+            )
+        normalized_shots.append((dict(shot), array))
+        all_vectors.append(array)
 
-    # 2. Считаем средний вектор
-    all_embs = np.array(all_embs, dtype=np.float32)
-    mean_emb = np.mean(all_embs, axis=0, keepdims=True)
+    all_vectors = np.vstack(all_vectors)
+    mean_embedding = all_vectors.mean(axis=0, keepdims=True)
 
-    # 3. Вычитаем и нормируем
-    new_shots = []
-    for shot in shots_with_sigs:
-        new_shot = dict(shot)
-        if shot["signature"]:
-            centered = np.array(shot["signature"], dtype=np.float32) - mean_emb
-            # Нормировка по L2
-            norms = np.linalg.norm(centered, axis=1, keepdims=True)
-            norms[norms == 0] = 1.0
-            normalized = centered / norms
-
-            # ВАЖНО: Превращаем обратно в список векторов, чтобы similarity.py не падал
-            new_shot["signature"] = [e for e in normalized]
-
-        new_shots.append(new_shot)
-
-    return new_shots
+    result = []
+    for shot, array in normalized_shots:
+        centered = array - mean_embedding
+        norms = np.linalg.norm(centered, axis=1, keepdims=True)
+        normalized = centered / np.maximum(norms, 1e-12)
+        shot["signature"] = [vector.astype(np.float32) for vector in normalized]
+        result.append(shot)
+    return result
