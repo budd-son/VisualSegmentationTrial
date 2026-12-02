@@ -110,21 +110,20 @@ class SceneEvaluator:
         return [index in matched_indices for index in range(len(gt))]
 
     @staticmethod
-    def _match(pred, gt, shots, tol_shots=0, tol_sec=0.0):
-        """Maximum-cardinality one-to-one matching of ordered boundaries.
-
-        Set tol_shots=None to compare real timestamps in seconds. Otherwise
-        boundaries are mapped to their nearest detected shot and compared in
-        shot-index units.
-        """
-        if shots and tol_shots is not None:
-            pred_values = sorted(SceneEvaluator._get_shot_idx(p, shots) for p in pred)
-            gt_values = sorted(SceneEvaluator._get_shot_idx(g, shots) for g in gt)
-            tolerance = float(tol_shots)
+    def _match(self, pred, gt, shots, tol_shots=0, tol_sec=0.0):
+        """Maximum-cardinality one-to-one matching on sorted 1D boundaries."""
+        if shots:
+            pred_values = [
+                self._get_shot_idx(value, shots) for value in sorted(pred)
+            ]
+            gt_values = [
+                self._get_shot_idx(value, shots) for value in sorted(gt)
+            ]
+            tolerance = tol_shots
         else:
             pred_values = sorted(pred)
             gt_values = sorted(gt)
-            tolerance = float(tol_sec)
+            tolerance = tol_sec
 
         i = j = tp = 0
         while i < len(pred_values) and j < len(gt_values):
@@ -137,7 +136,10 @@ class SceneEvaluator:
                 i += 1
             else:
                 j += 1
-        return tp, len(pred_values) - tp, len(gt_values) - tp
+
+        fp = len(pred) - tp
+        fn = len(gt) - tp
+        return tp, fp, fn
 
     def score(
         self, pred_bounds, gt_bounds, shots,
