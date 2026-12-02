@@ -76,22 +76,24 @@ def _extract_signatures(video_name: str, method: str, shots):
         )
     return get_signatures(video_path, shots, method, CFG, CACHE_DIR)
 
-def _threshold_candidates(train_scores):
-    values = sorted({
+def _threshold_candidates(train_scores, n_quantiles=101):
+    """Bounded quantile grid derived exclusively from training-film scores."""
+    values = np.asarray([
         float(score)
         for scores in train_scores.values()
         for score in scores
         if np.isfinite(score)
-    })
-    if not values:
+    ], dtype=np.float64)
+    if values.size == 0:
         raise RuntimeError("No finite boundary scores in training films")
-    if len(values) == 1:
-        return [values[0] - 1e-6, values[0] + 1e-6]
-    midpoints = [
-        (left + right) / 2 for left, right in zip(values, values[1:])
-    ]
-    return [values[0] - 1e-6, *midpoints, values[-1] + 1e-6]
-
+    quantiles = np.linspace(0.0, 1.0, n_quantiles)
+    candidates = np.unique(np.quantile(values, quantiles))
+    epsilon = max(1e-8, float(values.max() - values.min()) * 1e-8)
+    return sorted({
+        float(values.min() - epsilon),
+        float(values.max() + epsilon),
+        *(float(value) for value in candidates),
+    })
 
 def _scenes_from_scores(shots, scores, threshold):
     cuts = select_boundaries(
