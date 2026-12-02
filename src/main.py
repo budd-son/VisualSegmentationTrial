@@ -48,13 +48,10 @@ def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
     if method == "hsv":
         h = cfg.signature.hsv
         sig_kwargs = dict(
-            scale=h.scale, frame_step=h.frame_step,
-            h_bins=h.h_bins, s_bins=h.s_bins, v_bins=h.v_bins,
+            scale=h.scale, h_bins=h.h_bins, s_bins=h.s_bins, v_bins=h.v_bins,
         )
-    elif method == "clip":
-        sig_kwargs = {"frame_step": cfg.signature.clip.frame_step}
-    elif method == "dino":
-        sig_kwargs = {"frame_step": cfg.signature.dino.frame_step}
+    elif method in ("clip", "dino"):
+        sig_kwargs = {}
     else:
         raise ValueError(f"Unknown method: {method}")
 
@@ -64,17 +61,17 @@ def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
     if len(shots_with_sigs) != len(shots):
         raise RuntimeError(
             f"{stem}/{method}: signatures count {len(shots_with_sigs)} "
-            f"does not match shots count {len(shots)}"
+            f"does not match detected shots count {len(shots)}"
         )
 
     missing = [
-        i for i, shot in enumerate(shots_with_sigs)
-        if shot.get("signature") is None or len(shot["signature"]) == 0
+        index for index, shot in enumerate(shots_with_sigs)
+        if not shot.get("signature")
     ]
     if missing:
         raise RuntimeError(
             f"{stem}/{method}: empty signatures for shot indices {missing[:20]}. "
-            "The video must be checked; invalid shots are not silently dropped."
+            "Check the video/shot cache; invalid shots are not silently dropped."
         )
 
     if method in ("clip", "dino"):
@@ -96,10 +93,10 @@ def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
 
     if use_speech:
         intervals = get_speech(str(video_path))
-        scenes_sp = merge_scenes_through_speech(scenes, intervals)
+        speech_scenes = merge_scenes_through_speech(scenes, intervals)
         speech_dir = out_dir.parent / f"result_{method}_speech"
         ensure_dir(str(speech_dir))
-        save_scenes(scenes_sp, str(speech_dir / f"{stem}_data.csv"))
+        save_scenes(speech_scenes, str(speech_dir / f"{stem}_data.csv"))
 
     logging.info("%s/%s: %d shots -> %d scenes", stem, method, len(shots), len(scenes))
     return True
@@ -128,8 +125,8 @@ def main():
     setup_logging(cfg.logging.level, cfg.logging.file)
     extensions = {ext.lower() for ext in cfg.video_exts}
     videos = sorted(
-        p for p in raw_dir.iterdir()
-        if p.is_file() and p.suffix.lower() in extensions
+        path for path in raw_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in extensions
     )
     if args.limit is not None:
         if args.limit < 1:
