@@ -140,6 +140,12 @@ def main():
                     f"{video}: shot cache count {len(shot_times[video])} "
                     f"does not match detector output {len(shot_records)}"
                 )
+            for index, (record, timestamp) in enumerate(zip(shot_records, shot_times[video])):
+                if abs(float(record["start_time"]) - timestamp) > 0.01:
+                    raise RuntimeError(
+                        f"{video}: shot cache timestamp mismatch at index {index}: "
+                        f"{timestamp} vs {record['start_time']}"
+                    )
             signatures[video] = _extract_signatures(video, method, shot_records)
             if len(signatures[video]) != len(shot_times[video]):
                 raise RuntimeError(
