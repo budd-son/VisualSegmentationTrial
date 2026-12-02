@@ -67,12 +67,11 @@ class GroupingTests(unittest.TestCase):
         self.assertEqual(scenes[1]["start_time"], 2.0)
         self.assertEqual(scenes[1]["end_time"], 4.0)
 
-    def test_missing_signature_is_not_silently_bridged(self):
+    def test_missing_signature_fails_explicitly(self):
         a = [np.array([1.0, 0.0], dtype=np.float32)]
         shots = [_shot(0, 1, a), _shot(1, 2, None)]
-        scores = boundary_scores(shots, method="hsv", window=1)
-        self.assertTrue(np.isneginf(scores[0]))
-        self.assertEqual(select_boundaries(scores, threshold=0.5), [1])
+        with self.assertRaises(ValueError):
+            boundary_scores(shots, method="hsv", window=1)
 
 
 class EvaluatorTests(unittest.TestCase):
