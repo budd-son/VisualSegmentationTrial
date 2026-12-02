@@ -287,7 +287,7 @@ def main():
     run_eval(
         "secondary: ±3 seconds", gt_dir, methods, shots_dir,
         tol_shots=None, tol_sec=3.0, exclude=exclude,
-        reach_tol_sec=reach_tol_sec,
+        reach_tol_sec=3.0,
     )
 
 
