@@ -3,9 +3,14 @@ from __future__ import annotations
 
 import csv
 import math
+import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.utils.io_util import save_scenes
 DATA_DIR = PROJECT_ROOT / "data"
 SHOTS_DIR = DATA_DIR / "shots"
 GT_DIR = DATA_DIR / "ground_truth"
@@ -33,15 +38,22 @@ def load_shots(video_name):
     path = SHOTS_DIR / f"{video_name}_shots.csv"
     if not path.is_file():
         return []
-    starts = []
     with path.open(newline="", encoding="utf-8") as file:
-        for row in csv.reader(file):
-            try:
-                starts.append(float(row[0]))
-            except (ValueError, IndexError):
-                continue
-    return sorted(set(starts))
-
+        reader = csv.DictReader(file)
+        if not {"start_time", "end_time"}.issubset(reader.fieldnames or []):
+            raise ValueError(f"Invalid shot CSV columns in {path}")
+        intervals = [
+            (float(row["start_time"]), float(row["end_time"]))
+            for row in reader
+        ]
+    for index, (start, end) in enumerate(intervals):
+        if not (
+            math.isfinite(start) and math.isfinite(end) and 0 <= start < end
+        ):
+            raise ValueError(f"Invalid shot interval {index} in {path}")
+        if index and start < intervals[index - 1][1] - 1e-3:
+            raise ValueError(f"Overlapping/unordered shots in {path}")
+    return [start for start, _ in intervals]
 
 def get_shot_idx(time, shots):
     if not shots:
@@ -67,8 +79,8 @@ def combine_two_methods(m1_bounds, m2_bounds, shots, mode="or", tol=1):
     """Combine boundaries in shot-index space with deterministic matching."""
     if len(shots) < 2:
         return []
-    if tol < 0:
-        raise ValueError("tol must be >= 0")
+    if int(tol) != tol or tol < 0:
+        raise ValueError("tol must be a non-negative integer")
 
     first = _valid_cut_indices(m1_bounds, shots)
     second = _valid_cut_indices(m2_bounds, shots)
@@ -107,13 +119,13 @@ def save_boundaries(bounds, video_name, out_dir):
     if not shots_path.is_file():
         raise FileNotFoundError(shots_path)
 
-    duration = None
     with shots_path.open(newline="", encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
-    if rows and "end_time" in rows[-1]:
-        duration = float(rows[-1]["end_time"])
-    if duration is None or not math.isfinite(duration) or duration <= 0:
+    if not rows or "end_time" not in rows[-1]:
         raise ValueError(f"Cannot determine video duration from {shots_path}")
+    duration = float(rows[-1]["end_time"])
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError(f"Invalid video duration in {shots_path}")
 
     valid = sorted({
         float(value) for value in bounds
@@ -130,17 +142,8 @@ def save_boundaries(bounds, video_name, out_dir):
         for index, (start, end) in enumerate(zip(points, points[1:]))
         if end > start
     ]
-
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{video_name}_data.csv"
-    with out_path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(
-            file, fieldnames=["scene_id", "start_time", "end_time", "cuts"]
-        )
-        writer.writeheader()
-        writer.writerows(scenes)
-
+    out_path = Path(out_dir) / f"{video_name}_data.csv"
+    save_scenes(scenes, out_path)
 
 def main():
     videos = sorted(path.stem for path in GT_DIR.glob("*.csv"))
