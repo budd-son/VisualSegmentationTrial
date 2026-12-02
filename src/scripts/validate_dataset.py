@@ -121,7 +121,12 @@ def read_shot_coverage(path: Path):
             raise ValueError(f"Invalid shot interval {index} in {path}")
         if index and start < intervals[index - 1][1] - 1e-3:
             raise ValueError(f"Overlapping/unordered shots in {path}")
-    return intervals[-1][1], len(intervals)
+    max_gap = max(
+        [max(0.0, start - intervals[index - 1][1])
+         for index, (start, _) in enumerate(intervals) if index > 0]
+        or [0.0]
+    )
+    return intervals[-1][1], len(intervals), max_gap
 
 
 def validate(tolerance=1.0):
@@ -143,7 +148,7 @@ def validate(tolerance=1.0):
             video_duration, format_duration, duration_source = probe_video(video_path)
             gt_duration, gt_scenes = read_gt_duration(gt_path)
             shot_path = SHOTS_DIR / f"{stem}_shots.csv"
-            shot_duration, shot_count = read_shot_coverage(shot_path)
+            shot_duration, shot_count, max_shot_gap = read_shot_coverage(shot_path)
 
             gt_delta = video_duration - gt_duration
             shot_delta = video_duration - shot_duration
@@ -156,6 +161,8 @@ def validate(tolerance=1.0):
                 status.append("SHOT_CACHE_SHORT")
             elif shot_delta < -tolerance:
                 status.append("SHOT_CACHE_EXCEEDS_VIDEO")
+            if max_shot_gap > tolerance:
+                status.append("SHOT_CACHE_HAS_GAPS")
 
             if (
                 format_duration is not None
@@ -177,6 +184,7 @@ def validate(tolerance=1.0):
                 "gt_scene_count": gt_scenes,
                 "shot_coverage_sec": round(shot_duration, 3),
                 "shot_count": shot_count,
+                "max_shot_gap_sec": round(max_shot_gap, 3),
                 "video_minus_gt_sec": round(gt_delta, 3),
                 "video_minus_shots_sec": round(shot_delta, 3),
                 "status": ";".join(status) if status else "OK",
@@ -191,7 +199,8 @@ def validate(tolerance=1.0):
         "film", "video_file", "duration_source",
         "video_stream_duration_sec", "container_duration_sec",
         "gt_duration_sec", "gt_scene_count", "shot_coverage_sec",
-        "shot_count", "video_minus_gt_sec", "video_minus_shots_sec", "status",
+        "shot_count", "max_shot_gap_sec",
+        "video_minus_gt_sec", "video_minus_shots_sec", "status",
     ]
     with output.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=fieldnames, extrasaction="ignore")
@@ -214,6 +223,7 @@ def validate(tolerance=1.0):
     if any(
         "SHOT_CACHE_SHORT" in row["status"]
         or "SHOT_CACHE_EXCEEDS_VIDEO" in row["status"]
+        or "SHOT_CACHE_HAS_GAPS" in row["status"]
         or "GT_EXCEEDS_VIDEO" in row["status"]
         for row in rows
     ):
