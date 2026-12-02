@@ -103,7 +103,7 @@ def main():
             if not math.isfinite(value) or not lower <= value <= upper:
                 raise ValueError(f"Invalid {method} threshold: {value}")
             setattr(cfg.grouping.threshold, method, value)
-        logging.info("Using LOO median thresholds: %s", recommendations)
+        print(f"Using LOO median thresholds: {recommendations}")
 
     raw_dir = Path(cfg.paths.raw)
     if not raw_dir.is_absolute():
