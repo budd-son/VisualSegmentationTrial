@@ -135,6 +135,8 @@ def detect_scenes(
         try:
             with metadata_path.open(encoding="utf-8") as file:
                 cached_metadata = json.load(file)
+            if not isinstance(cached_metadata, dict):
+                raise ValueError(f"Invalid shot-cache metadata in {metadata_path}")
             metadata_without_hash = {
                 key: value for key, value in cached_metadata.items()
                 if key != "cache_sha256"
