@@ -136,12 +136,10 @@ def random_baseline_summary(
         scene_ends = load_scene_ends(gt_csv)
         if scene_ends:
             pred_times = [time for time in pred_times if time <= scene_ends[-1]]
-        pred_indices = sorted({
-            nearest_idx(time, shot_times) for time in pred_times
-            if 0 < nearest_idx(time, shot_times) < len(shot_times)
-        })
-
-        budget = min(len(pred_indices), len(shot_times) - 1)
+        # Match the exact number of predictions after annotation-tail clipping.
+        # Sampling with replacement is needed only if a method emits more
+        # predictions than there are distinct detected cut positions.
+        budget = len(pred_times)
         films.append((shot_times, gt_reachable, gt_indices, budget))
 
     if not films:
@@ -154,7 +152,11 @@ def random_baseline_summary(
     for _ in range(n_iter):
         tp_total = 0
         for shot_times, gt_times, gt_indices, budget in films:
-            sampled_indices = sorted(rng.sample(range(1, len(shot_times)), budget))
+            available_cuts = range(1, len(shot_times))
+            if budget <= len(available_cuts):
+                sampled_indices = sorted(rng.sample(available_cuts, budget))
+            else:
+                sampled_indices = sorted(rng.choices(available_cuts, k=budget))
             if tol_shots is None:
                 sampled_values = [shot_times[index] for index in sampled_indices]
                 tp_total += match_count(sampled_values, gt_times, tol_sec)
