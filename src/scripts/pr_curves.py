@@ -122,7 +122,7 @@ def main():
                         pred, gt, shot_times,
                         tol_shots=tol_shots,
                         tol_sec=tol_sec,
-                        reach_tol_sec=args.reach,
+                        reach_tol_sec=max(args.reach, tol_sec),
                         scene_end=scene_end,
                     )
                     tp += metrics["tp"]
