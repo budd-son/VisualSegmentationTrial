@@ -5,6 +5,8 @@ import random
 from pathlib import Path
 import sys
 
+import numpy as np
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -38,9 +40,11 @@ def load_shots(path: Path | str) -> list[float]:
     with path.open(newline="", encoding="utf-8") as file:
         for row in csv.reader(file):
             try:
-                values.append(float(row[0]))
+                value = float(row[0])
             except (ValueError, IndexError):
                 continue
+            if np.isfinite(value):
+                values.append(value)
     return sorted(set(values))
 
 
@@ -98,18 +102,11 @@ def _micro_metrics(tp, fp, fn):
     return precision, recall, f1
 
 
-def random_baseline_summary(
-    gt_dir, pred_dir, shots_dir,
-    tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0,
-    n_iter=500, seed=0, exclude=frozenset(),
+def _collect_random_baseline_films(
+    gt_dir, pred_dir, shots_dir, reach_tol_sec=1.0, exclude=frozenset(),
 ):
-    """Random cuts with the same per-film budget, micro-averaged per iteration."""
-    if n_iter < 1:
-        raise ValueError("n_iter must be >= 1")
-
     gt_path, pred_path, shots_path = map(Path, (gt_dir, pred_dir, shots_dir))
-    rng = random.Random(seed)
-    films = []
+    films = {}
 
     for gt_csv in sorted(gt_path.glob("*.csv")):
         name = gt_csv.stem
@@ -123,8 +120,7 @@ def random_baseline_summary(
         cut_times = shot_times[1:]
         gt_reachable = [
             boundary for boundary in gt_all
-            if cut_times
-            and abs(cut_times[nearest_idx(boundary, cut_times)] - boundary)
+            if abs(cut_times[nearest_idx(boundary, cut_times)] - boundary)
             <= reach_tol_sec
         ]
         gt_indices = [
@@ -132,37 +128,64 @@ def random_baseline_summary(
         ]
 
         pred_csv = pred_path / f"{name}_data.csv"
-        pred_times = load_bounds(pred_csv) if pred_csv.is_file() else []
+        if not pred_csv.is_file():
+            raise FileNotFoundError(f"Missing prediction file: {pred_csv}")
+        pred_times = load_bounds(pred_csv)
         scene_ends = load_scene_ends(gt_csv)
         if scene_ends:
-            pred_times = [time for time in pred_times if time <= scene_ends[-1]]
-        # Match the exact number of predictions after annotation-tail clipping.
-        # Sampling with replacement is needed only if a method emits more
-        # predictions than there are distinct detected cut positions.
-        budget = len(pred_times)
-        films.append((shot_times, gt_reachable, gt_indices, budget))
+            pred_times = [
+                time for time in pred_times if time <= scene_ends[-1]
+            ]
 
+        films[name] = {
+            "shot_times": shot_times,
+            "gt_times": gt_reachable,
+            "gt_indices": gt_indices,
+            "budget": len(pred_times),
+        }
+    return films
+
+
+def _random_tp(film, rng, tol_shots, tol_sec):
+    shot_times = film["shot_times"]
+    budget = film["budget"]
+    available = range(1, len(shot_times))
+    if budget <= len(available):
+        sampled = sorted(rng.sample(available, budget))
+    else:
+        sampled = sorted(rng.choices(available, k=budget))
+
+    if tol_shots is None:
+        predicted_values = [shot_times[index] for index in sampled]
+        return match_count(predicted_values, film["gt_times"], tol_sec)
+    return match_count(sampled, film["gt_indices"], tol_shots)
+
+
+def random_baseline_summary(
+    gt_dir, pred_dir, shots_dir,
+    tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0,
+    n_iter=500, seed=0, exclude=frozenset(),
+):
+    """Random cuts with the same per-film prediction budget, micro-averaged."""
+    if n_iter < 1:
+        raise ValueError("n_iter must be >= 1")
+
+    films = _collect_random_baseline_films(
+        gt_dir, pred_dir, shots_dir, reach_tol_sec, exclude
+    )
     if not films:
         return {"P": 0.0, "R": 0.0, "F1": 0.0, "NP": 0, "NG": 0}
 
-    total_predictions = sum(budget for _, _, _, budget in films)
-    total_gt = sum(len(gt_times) for _, gt_times, _, _ in films)
+    total_predictions = sum(film["budget"] for film in films.values())
+    total_gt = sum(len(film["gt_times"]) for film in films.values())
+    rng = random.Random(seed)
     p_values, r_values, f_values = [], [], []
 
     for _ in range(n_iter):
-        tp_total = 0
-        for shot_times, gt_times, gt_indices, budget in films:
-            available_cuts = range(1, len(shot_times))
-            if budget <= len(available_cuts):
-                sampled_indices = sorted(rng.sample(available_cuts, budget))
-            else:
-                sampled_indices = sorted(rng.choices(available_cuts, k=budget))
-            if tol_shots is None:
-                sampled_values = [shot_times[index] for index in sampled_indices]
-                tp_total += match_count(sampled_values, gt_times, tol_sec)
-            else:
-                tp_total += match_count(sampled_indices, gt_indices, tol_shots)
-
+        tp_total = sum(
+            _random_tp(film, rng, tol_shots, tol_sec)
+            for film in films.values()
+        )
         precision, recall, f1 = _micro_metrics(
             tp_total, total_predictions - tp_total, total_gt - tp_total
         )
@@ -177,6 +200,100 @@ def random_baseline_summary(
         "NP": total_predictions,
         "NG": total_gt,
     }
+
+
+def bootstrap_micro_ci(results, n_boot=2000, seed=42):
+    """Percentile 95% CI for micro-F1 by resampling whole films."""
+    videos = sorted(results)
+    if not videos:
+        return 0.0, 0.0
+    rng = np.random.default_rng(seed)
+    values = []
+    for _ in range(n_boot):
+        sample = rng.choice(videos, size=len(videos), replace=True)
+        tp = sum(results[video]["tp"] for video in sample)
+        fp = sum(results[video]["fp"] for video in sample)
+        fn = sum(results[video]["fn"] for video in sample)
+        values.append(_micro_metrics(tp, fp, fn)[2])
+    return tuple(float(value) for value in np.quantile(values, [0.025, 0.975]))
+
+
+def paired_bootstrap_difference(results_a, results_b, n_boot=2000, seed=42):
+    """95% CI for paired micro-F1 difference A-B, resampling the same films."""
+    videos = sorted(set(results_a) & set(results_b))
+    if not videos:
+        return 0.0, 0.0, 0.0
+    rng = np.random.default_rng(seed)
+    differences = []
+    for _ in range(n_boot):
+        sample = rng.choice(videos, size=len(videos), replace=True)
+        counts_a = [
+            sum(results_a[video][key] for video in sample)
+            for key in ("tp", "fp", "fn")
+        ]
+        counts_b = [
+            sum(results_b[video][key] for video in sample)
+            for key in ("tp", "fp", "fn")
+        ]
+        f1_a = _micro_metrics(*counts_a)[2]
+        f1_b = _micro_metrics(*counts_b)[2]
+        differences.append(f1_a - f1_b)
+    return (
+        float(np.mean(differences)),
+        float(np.quantile(differences, 0.025)),
+        float(np.quantile(differences, 0.975)),
+    )
+
+
+def bootstrap_random_difference(
+    method_results, random_films, tol_shots, tol_sec,
+    n_boot=2000, seed=42,
+):
+    """Paired film bootstrap of method F1 minus budget-matched random F1."""
+    videos = sorted(set(method_results) & set(random_films))
+    if not videos:
+        return 0.0, 0.0, 0.0
+    rng = np.random.default_rng(seed)
+    random_rng = random.Random(seed)
+    differences = []
+
+    for _ in range(n_boot):
+        sample = rng.choice(videos, size=len(videos), replace=True)
+        method_counts = [
+            sum(method_results[video][key] for video in sample)
+            for key in ("tp", "fp", "fn")
+        ]
+        random_tp = sum(
+            _random_tp(random_films[video], random_rng, tol_shots, tol_sec)
+            for video in sample
+        )
+        random_predictions = sum(
+            random_films[video]["budget"] for video in sample
+        )
+        random_gt = sum(
+            len(random_films[video]["gt_times"]) for video in sample
+        )
+        random_counts = (
+            random_tp,
+            random_predictions - random_tp,
+            random_gt - random_tp,
+        )
+        differences.append(
+            _micro_metrics(*method_counts)[2]
+            - _micro_metrics(*random_counts)[2]
+        )
+
+    return (
+        float(np.mean(differences)),
+        float(np.quantile(differences, 0.025)),
+        float(np.quantile(differences, 0.975)),
+    )
+
+
+def _print_difference(label, difference):
+    mean, low, high = difference
+    status = "CI excludes 0" if low > 0 or high < 0 else "CI includes 0"
+    print(f"  ΔF1 {label}: {mean:+.3f} [{low:+.3f}, {high:+.3f}] — {status}")
 
 
 def run_eval(
@@ -264,10 +381,14 @@ def run_eval(
         fn = sum(row["fn"] for row in rows)
         precision, recall, f1 = _micro_metrics(tp, fp, fn)
         micro_f1[method] = f1
-        cells.append(
-            f"P={precision:.3f} R={recall:.3f} F1={f1:.3f} [{tp}/{fp}/{fn}]"
+        ci_low, ci_high = bootstrap_micro_ci(
+            all_results[method], n_boot=2000, seed=42
         )
-    print(f"{'MICRO TOTAL':<28} | " + " | ".join(cells))
+        cells.append(
+            f"P={precision:.3f} R={recall:.3f} F1={f1:.3f} "
+            f"CI=[{ci_low:.3f},{ci_high:.3f}] [{tp}/{fp}/{fn}]"
+        )
+    print(f"{'MICRO TOTAL + FILM BOOTSTRAP CI':<28} | " + " | ".join(cells))
 
     print("-" * len(header))
     cells = []
@@ -285,6 +406,30 @@ def run_eval(
             f"F1={baseline['F1']:.3f} lift={lift_text}"
         )
     print(f"{'RANDOM MICRO BASELINE':<28} | " + " | ".join(cells))
+
+    loo_methods = [name for name in method_names if name.startswith("LOO_")]
+    comparison_baselines = [
+        name for name in ("allcuts", "grid") if name in all_results
+    ]
+    if loo_methods:
+        print("\nPAIRED FILM BOOTSTRAP DIFFERENCES (OOF methods; A-B):")
+        for index, method_a in enumerate(loo_methods):
+            for method_b in loo_methods[index + 1:] + comparison_baselines:
+                difference = paired_bootstrap_difference(
+                    all_results[method_a], all_results[method_b],
+                    n_boot=2000, seed=42,
+                )
+                _print_difference(f"{method_a} - {method_b}", difference)
+
+            random_films = _collect_random_baseline_films(
+                gt_dir, methods[method_a], shots_dir,
+                reach_tol_sec=reach_tol_sec, exclude=exclude,
+            )
+            random_difference = bootstrap_random_difference(
+                all_results[method_a], random_films,
+                tol_shots, tol_sec, n_boot=2000, seed=42,
+            )
+            _print_difference(f"{method_a} - random", random_difference)
 
 
 def main():
