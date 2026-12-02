@@ -24,8 +24,10 @@ class SceneEvaluator:
         values = [float(row[end_key]) for row in rows]
         if any(not math.isfinite(value) for value in values):
             raise ValueError(f"Non-finite scene end timestamp in {path}")
-        if any(right < left for left, right in zip(values, values[1:])):
-            raise ValueError(f"Scene end timestamps are not monotonic in {path}")
+        if values[0] <= 0 or any(
+            right <= left for left, right in zip(values, values[1:])
+        ):
+            raise ValueError(f"Scene end timestamps must be positive and strictly increasing in {path}")
         return values
 
     @staticmethod
