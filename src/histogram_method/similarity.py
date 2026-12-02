@@ -1,54 +1,60 @@
+"""Similarity between two shot signatures.
+
+Each shot signature is a sequence of frame-level descriptors. Similarity is
+computed as the MEAN over all frame-pair similarities (never the maximum),
+so a single accidentally similar frame cannot dominate a shot comparison.
+"""
+from __future__ import annotations
+
 import numpy as np
 
 
-def hist_similarity(h1, h2):
-    return float(np.minimum(h1, h2).sum())
+def _as_matrix(signature) -> np.ndarray:
+    if signature is None:
+        return np.empty((0, 0), dtype=np.float32)
+    arr = np.asarray(signature, dtype=np.float32)
+    if arr.size == 0:
+        return np.empty((0, 0), dtype=np.float32)
+    if arr.ndim == 1:
+        arr = arr.reshape(1, -1)
+    if arr.ndim != 2:
+        raise ValueError(f"Signature must be 1D or 2D, got shape {arr.shape}")
+    return arr
 
 
-def cosine_similarity(e1, e2):
-    n1 = np.linalg.norm(e1)
-    n2 = np.linalg.norm(e2)
-    if n1 < 1e-9 or n2 < 1e-9:
-        return 0.0
-    return float(np.dot(e1, e2) / (n1 * n2))   # без нормирования
+def pairwise_similarity(signatures_a, signatures_b, method: str = "hsv") -> float:
+    """Mean pairwise frame similarity for two shots.
 
+    HSV uses histogram intersection. CLIP/DINO use cosine similarity.
+    Returns NaN if either shot has no usable descriptors.
+    """
+    a = _as_matrix(signatures_a)
+    b = _as_matrix(signatures_b)
+    if a.size == 0 or b.size == 0:
+        return float("nan")
+    if a.shape[1] != b.shape[1]:
+        raise ValueError(
+            f"Signature dimensions differ: {a.shape[1]} != {b.shape[1]}"
+        )
 
-"""def similarity(sig1, sig2, method="hsv"):
     if method == "hsv":
-        return hist_similarity(sig1, sig2)
+        sims = np.minimum(a[:, None, :], b[None, :, :]).sum(axis=2)
     elif method in ("clip", "dino"):
-        return cosine_similarity(sig1, sig2)
+        a_norm = np.linalg.norm(a, axis=1, keepdims=True)
+        b_norm = np.linalg.norm(b, axis=1, keepdims=True)
+        a = a / np.maximum(a_norm, 1e-12)
+        b = b / np.maximum(b_norm, 1e-12)
+        sims = a @ b.T
+        valid = (a_norm[:, 0] > 1e-12)[:, None] & (b_norm[:, 0] > 1e-12)[None, :]
+        if not np.any(valid):
+            return float("nan")
+        return float(sims[valid].mean())
     else:
-        raise ValueError(f"Unknown method: {method}")"""
-def multi_embedding_similarity(embs_a, embs_b):
-    """Максимум попарных косинусов между двумя наборами."""
-    if not embs_a or not embs_b:
-        return 0.0
-    best = -1.0
-    for a in embs_a:
-        na = np.linalg.norm(a)
-        if na < 1e-9:
-            continue
-        for b in embs_b:
-            nb = np.linalg.norm(b)
-            if nb < 1e-9:
-                continue
-            c = float(np.dot(a, b) / (na * nb))
-            if c > best:
-                best = c
-    return best
+        raise ValueError(f"Unknown similarity method: {method}")
+
+    return float(sims.mean())
 
 
-def similarity(sig1, sig2, method="hsv"):
-    if method == "hsv":
-        if not sig1 or not sig2:
-            return 0.0
-        best = 0.0
-        for h1 in sig1:
-            for h2 in sig2:
-                score = float(np.minimum(h1, h2).sum())
-                if score > best:
-                    best = score
-        return best
-    else:
-        return multi_embedding_similarity(sig1, sig2)
+def similarity(sig1, sig2, method: str = "hsv") -> float:
+    """Backward-compatible public name for pairwise_similarity."""
+    return pairwise_similarity(sig1, sig2, method)
