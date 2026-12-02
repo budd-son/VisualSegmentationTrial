@@ -120,6 +120,15 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(result["tp"], 0)
         self.assertEqual(result["fp"], 1)
 
+    def test_cut_after_annotation_end_does_not_raise_recall_ceiling(self):
+        result = self.evaluator.score(
+            [20.0], [18.5], self.shots,
+            tol_shots=0, reach_tol_sec=1.0, scene_end=19.0,
+        )
+        self.assertEqual(result["ceiling"], 0.0)
+        self.assertEqual(result["n_pred"], 0)
+        self.assertEqual(result["tp"], 0)
+
     def test_predictions_after_annotation_end_are_clipped(self):
         result = self.evaluator.score(
             [10.0, 40.0], [10.2], self.shots,
