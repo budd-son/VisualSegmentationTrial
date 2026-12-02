@@ -63,11 +63,11 @@ def _load_cache(path: Path):
                 raise ValueError(f"Invalid shot interval in {path}: {start}, {end}")
             scenes.append({"start_time": start, "end_time": end})
 
-    if any(
-        right["start_time"] < left["start_time"]
-        for left, right in zip(scenes, scenes[1:])
-    ):
-        raise ValueError(f"Shot intervals are not ordered in {path}")
+    for left, right in zip(scenes, scenes[1:]):
+        if right["start_time"] < left["start_time"]:
+            raise ValueError(f"Shot intervals are not ordered in {path}")
+        if right["start_time"] < left["end_time"] - 1e-3:
+            raise ValueError(f"Overlapping shot intervals in {path}")
     return scenes
 
 
@@ -108,8 +108,8 @@ def detect_scenes(
     video_path = Path(video_path)
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
-    if threshold <= 0:
-        raise ValueError("Shot-detector threshold must be positive")
+    if not math.isfinite(float(threshold)) or threshold <= 0:
+        raise ValueError("Shot-detector threshold must be finite and positive")
 
     detector = detector.lower()
     cache = _cache_path(str(video_path), detector)
