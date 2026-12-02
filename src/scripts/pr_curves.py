@@ -94,6 +94,11 @@ def main():
             shot_times = evaluator._load_shots(
                 shots_dir / f"{video}_shots.csv"
             )
+            if len(shot_records) != len(shot_times):
+                raise ValueError(f"{video}: detector/cache shot count mismatch")
+            for index, (record, timestamp) in enumerate(zip(shot_records, shot_times)):
+                if abs(float(record["start_time"]) - timestamp) > 0.01:
+                    raise ValueError(f"{video}: detector/cache timestamp mismatch at shot {index}")
             if len(signatures) != len(shot_times):
                 raise ValueError(
                     f"{video}/{method}: {len(signatures)} signatures but "
