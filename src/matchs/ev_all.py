@@ -317,6 +317,7 @@ def run_eval(
     tol_shots=0, tol_sec=0.0, exclude=frozenset(), reach_tol_sec=1.0,
 ):
     print(f"\n{'=' * 60}\n EVALUATION: {label}\n{'=' * 60}\n")
+    print("Scope note: LOO_* are out-of-fold; result_* model folders are in-sample descriptive only.")
     evaluator = SceneEvaluator()
     all_results = {}
 
@@ -397,12 +398,16 @@ def run_eval(
         fn = sum(row["fn"] for row in rows)
         precision, recall, f1 = _micro_metrics(tp, fp, fn)
         micro_f1[method] = f1
-        ci_low, ci_high = bootstrap_micro_ci(
-            all_results[method], n_boot=2000, seed=42
-        )
+        if method.startswith("LOO_") or method in {"allcuts", "grid"}:
+            ci_low, ci_high = bootstrap_micro_ci(
+                all_results[method], n_boot=2000, seed=42
+            )
+            ci_text = f"CI=[{ci_low:.3f},{ci_high:.3f}]"
+        else:
+            ci_text = "in-sample; CI not inferential"
         cells.append(
             f"P={precision:.3f} R={recall:.3f} F1={f1:.3f} "
-            f"CI=[{ci_low:.3f},{ci_high:.3f}] [{tp}/{fp}/{fn}]"
+            f"{ci_text} [{tp}/{fp}/{fn}]"
         )
     print(f"{'MICRO TOTAL + FILM BOOTSTRAP CI':<28} | " + " | ".join(cells))
 
