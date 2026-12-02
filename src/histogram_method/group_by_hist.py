@@ -1,90 +1,111 @@
-import numpy as np
+"""Scene grouping from shot-level visual signatures.
+
+A candidate scene boundary is evaluated by comparing a window of shots on
+its left with a window on its right. Low mean similarity indicates a boundary.
+No minimum-scene-duration or minimum-shot-count rule is applied.
+"""
+from __future__ import annotations
+
+import math
 from src.histogram_method.similarity import similarity
 
 
 def _make_scene(shots):
-    start = shots[0]["start_time"]
-    end = shots[-1]["end_time"]
-    duration = end - start
+    if not shots:
+        raise ValueError("Cannot create a scene from an empty shot list")
+    start = float(shots[0]["start_time"])
+    end = float(shots[-1]["end_time"])
     return {
         "start_time": start,
         "end_time": end,
-        "duration": duration,
+        "duration": max(0.0, end - start),
         "cuts": len(shots),
     }
 
 
-def compute_adaptive_threshold(shots_with_sigs, method, k=1.0, thr_mode="std"):
-    sims = []
-    for i in range(len(shots_with_sigs) - 1):
-        s = similarity(
-            shots_with_sigs[i]["signature"],
-            shots_with_sigs[i + 1]["signature"],
-            method=method,
-        )
-        sims.append(s)
+def boundary_scores(shots_with_sigs, method="hsv", window=3):
+    """Return one mean-similarity score for every cut between adjacent shots.
 
-    if not sims:
-        return 0.0
+    Result index i-1 corresponds to the boundary between shots i-1 and i.
+    The left and right contexts contain up to window shots each.
+    """
+    if window < 1:
+        raise ValueError("window must be >= 1")
 
-    sims = np.array(sims, dtype=np.float32)
+    n = len(shots_with_sigs)
+    scores = []
+    for cut in range(1, n):
+        left = shots_with_sigs[max(0, cut - window):cut]
+        right = shots_with_sigs[cut:min(n, cut + window)]
+        pair_scores = []
+        for left_shot in left:
+            for right_shot in right:
+                score = similarity(
+                    left_shot.get("signature"),
+                    right_shot.get("signature"),
+                    method=method,
+                )
+                if math.isfinite(score):
+                    pair_scores.append(score)
 
-    if thr_mode == "percentile":
-        thr = float(np.percentile(sims, k))
-        print(f"[{method}] threshold (percentile k={k}%): thr={thr:.3f} "
-              f"(mean={sims.mean():.3f}, std={sims.std():.3f})")
-    else:  # std
-        mean_sim = float(sims.mean())
-        std_sim = float(sims.std())
-        thr = mean_sim - k * std_sim
-        print(f"[{method}] threshold (mean - {k}*std): thr={thr:.3f} "
-              f"(mean={mean_sim:.3f}, std={std_sim:.3f})")
-
-    return thr
+        # Missing descriptors are not silently bridged: unknown boundary
+        # evidence is assigned minimum similarity and therefore becomes a cut.
+        scores.append(sum(pair_scores) / len(pair_scores) if pair_scores else float("-inf"))
+    return scores
 
 
-def group_shots_by_hist(shots_with_sigs,
-                        threshold=None,
-                        lookback=5,
-                        min_duration=2.0,
-                        min_shots=2,  # <--- Правило: мин. 2 шота
-                        method="hsv",
-                        k=1.0,
-                        thr_mode="std"):
+def select_boundaries(scores, threshold, min_distance=1):
+    """Select low-similarity cuts. Higher thresholds produce more cuts."""
+    if min_distance < 1:
+        raise ValueError("min_distance must be >= 1")
+
+    candidates = [
+        (idx + 1, float(score))
+        for idx, score in enumerate(scores)
+        if not math.isfinite(float(score)) or float(score) < threshold
+    ]
+    if min_distance == 1:
+        return [idx for idx, _ in candidates]
+
+    # Retain the lowest-similarity candidate in each min-distance neighbourhood.
+    selected = []
+    for idx, score in sorted(candidates, key=lambda item: (item[1], item[0])):
+        if all(abs(idx - kept) >= min_distance for kept in selected):
+            selected.append(idx)
+    return sorted(selected)
+
+
+def group_shots_by_hist(
+    shots_with_sigs,
+    threshold,
+    lookback=3,
+    method="hsv",
+    min_distance=1,
+    window=None,
+):
+    """Convert ordered shots into scenes using a fixed similarity threshold.
+
+    lookback is retained as a compatibility alias for window.
+    A cut is made when mean similarity across the left/right context windows
+    is below threshold.
+    """
+    if window is not None:
+        lookback = window
     if threshold is None:
-        threshold = compute_adaptive_threshold(shots_with_sigs, method, k=k, thr_mode=thr_mode)
+        raise ValueError("A fixed threshold is required; tune it on training films")
+    if lookback < 1:
+        raise ValueError("lookback/window must be >= 1")
+    if not shots_with_sigs:
+        return []
+
+    scores = boundary_scores(shots_with_sigs, method=method, window=lookback)
+    boundaries = set(select_boundaries(scores, threshold, min_distance))
 
     scenes = []
-    current = []
-
-    for shot in shots_with_sigs:
-        sig = shot["signature"]
-
-        if not current:
-            current.append(shot)
-            continue
-
-        recent = current[-lookback:]
-        sims = [similarity(s["signature"], sig, method=method) for s in recent]
-        best = max(sims) if sims else 0.0
-
-        if best >= threshold:
-            current.append(shot)
-            continue
-
-        # Если сходство низкое, мы хотим закрыть сцену.
-        # Но проверяем ограничения: длительность и количество шотов.
-        group_duration = current[-1]["end_time"] - current[0]["start_time"]
-
-        if group_duration < min_duration or len(current) < min_shots:
-            current.append(shot)  # Принудительно склеиваем
-        else:
-            scenes.append(_make_scene(current))
-            current = [shot]
-
-        # УБРАН ЛИШНИЙ ДУБЛИРУЮЩИЙСЯ БЛОК if/else
-
-    if current:
-        scenes.append(_make_scene(current))
-
+    scene_start = 0
+    for cut in range(1, len(shots_with_sigs)):
+        if cut in boundaries:
+            scenes.append(_make_scene(shots_with_sigs[scene_start:cut]))
+            scene_start = cut
+    scenes.append(_make_scene(shots_with_sigs[scene_start:]))
     return scenes
