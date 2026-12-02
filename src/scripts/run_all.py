@@ -1,8 +1,11 @@
-"""Compatibility entry point.
+"""Compatibility entry point for the canonical scene pipeline."""
+import sys
+from pathlib import Path
 
-The canonical implementation lives in src.main. Keeping a second copy of the
-pipeline here caused configuration and shot-cache formats to drift.
-"""
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from src.main import main
 
 
