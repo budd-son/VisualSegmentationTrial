@@ -79,6 +79,13 @@ class EvaluatorTests(unittest.TestCase):
         self.evaluator = SceneEvaluator()
         self.shots = [0.0, 10.0, 20.0, 30.0, 40.0]
 
+    def test_time_matching_maximizes_one_to_one_matches(self):
+        tp, fp, fn = self.evaluator._match(
+            [1.0, 2.0], [0.0, 1.5], [],
+            tol_shots=None, tol_sec=1.0,
+        )
+        self.assertEqual((tp, fp, fn), (2, 0, 0))
+
     def test_strict_shot_tolerance(self):
         result = self.evaluator.score(
             [10.0], [10.2], self.shots,
