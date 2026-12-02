@@ -69,11 +69,12 @@ class SceneEvaluator:
 
     @staticmethod
     def _reachable_mask(gt, shots, reach_tol_sec=1.0):
-        """Mark GT boundaries with a detected shot cut within reach_tol_sec."""
-        if not shots:
-            return None
+        """Mark GT boundaries near an actual cut (shot starts after the first)."""
+        cut_times = list(shots)[1:] if shots else []
+        if not cut_times:
+            return [False] * len(gt)
         return [
-            abs(shots[SceneEvaluator._get_shot_idx(boundary, shots)] - boundary)
+            abs(cut_times[SceneEvaluator._get_shot_idx(boundary, cut_times)] - boundary)
             <= reach_tol_sec
             for boundary in gt
         ]
@@ -138,7 +139,7 @@ class SceneEvaluator:
         else:
             mask = self._reachable_mask(gt_bounds, shots, reach_tol_sec)
             if mask is None:
-                gt_reachable = list(gt_bounds)
+                gt_reachable = []
                 n_reachable = 0
                 ceiling = 0.0
             else:
