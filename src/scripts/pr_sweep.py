@@ -53,6 +53,12 @@ def find_video(video: str):
 def load_sigs(video: str, method: str):
     video_path = find_video(video)
     shot_records = detect_scenes(str(video_path))
+    cached_times = load_shot_times(video)
+    if len(shot_records) != len(cached_times):
+        raise ValueError(f"{video}: detector/cache shot count mismatch")
+    for index, (record, timestamp) in enumerate(zip(shot_records, cached_times)):
+        if abs(float(record["start_time"]) - timestamp) > 0.01:
+            raise ValueError(f"{video}: detector/cache timestamp mismatch at shot {index}")
     return get_signatures(video_path, shot_records, method, CFG, CACHE_DIR)
 
 
