@@ -141,7 +141,11 @@ def get_speech(video_path):
     cache_path = SPEECH_DIR / f"{video_path.stem}_speech.csv"
     metadata = _expected_cache_metadata(video_path)
     if cache_path.is_file():
-        cached = _read_cached_intervals(cache_path, metadata)
+        try:
+            cached = _read_cached_intervals(cache_path, metadata)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"[VAD] Invalid cache {cache_path}: {exc}; rebuilding")
+            cached = None
         if cached is not None:
             return cached
 
