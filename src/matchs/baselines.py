@@ -94,8 +94,8 @@ def build(step=30.0):
         video = gt_path.stem
         shot_path = SHOTS_DIR / f"{video}_shots.csv"
         shots = load_shots(shot_path)
-        if len(shots) < 2:
-            raise ValueError(f"{video}: at least two shots are required for baselines")
+        if not shots:
+            raise ValueError(f"{video}: no shot intervals are available for baselines")
 
         duration = shots[-1][1]
         for method_name, make_boundaries in methods.items():
