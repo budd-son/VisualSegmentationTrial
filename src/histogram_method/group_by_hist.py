@@ -32,6 +32,19 @@ def boundary_scores(shots_with_sigs, method="hsv", window=3):
     if window < 1:
         raise ValueError("window must be >= 1")
 
+    previous_end = None
+    for index, shot in enumerate(shots_with_sigs):
+        try:
+            start = float(shot["start_time"])
+            end = float(shot["end_time"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid shot interval at index {index}") from exc
+        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
+            raise ValueError(f"Invalid shot interval at index {index}: {start}..{end}")
+        if previous_end is not None and start < previous_end - 1e-3:
+            raise ValueError(f"Overlapping or unordered shot at index {index}")
+        previous_end = end
+
     n = len(shots_with_sigs)
     scores = []
     for cut in range(1, n):
@@ -45,8 +58,11 @@ def boundary_scores(shots_with_sigs, method="hsv", window=3):
                     right_shot.get("signature"),
                     method=method,
                 )
-                if math.isfinite(score):
-                    pair_scores.append(score)
+                if not math.isfinite(score):
+                    raise ValueError(
+                        f"Invalid pairwise similarity at candidate boundary after shot {cut - 1}"
+                    )
+                pair_scores.append(float(score))
 
         if not pair_scores:
             raise ValueError(
