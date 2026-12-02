@@ -57,10 +57,8 @@ def _validate_signatures(signatures, expected_count, cache_path):
             f"expected {expected_count}"
         )
     for index, shot in enumerate(signatures):
-        if not isinstance(shot, dict) or not shot.get("signature"):
-            raise ValueError(
-                f"Invalid/empty signature at shot {index} in {cache_path}"
-            )
+        if not isinstance(shot, dict) or shot.get("signature") is None:
+            raise ValueError(f"Invalid/empty signature at shot {index} in {cache_path}")
         array = np.asarray(shot["signature"], dtype=np.float32)
         if array.size == 0 or array.ndim not in (1, 2):
             raise ValueError(f"Malformed signature at shot {index} in {cache_path}")
@@ -68,7 +66,14 @@ def _validate_signatures(signatures, expected_count, cache_path):
             raise ValueError(f"Non-finite signature at shot {index} in {cache_path}")
 
 
-def _load_raw_cache(cache_path, video_path, method, config, expected_count):
+def _shot_intervals(shots):
+    return [
+        [round(float(shot["start_time"]), 6), round(float(shot["end_time"]), 6)]
+        for shot in shots
+    ]
+
+
+def _load_raw_cache(cache_path, video_path, method, config, shots):
     if not cache_path.is_file():
         return None
     try:
@@ -82,7 +87,8 @@ def _load_raw_cache(cache_path, video_path, method, config, expected_count):
         "schema_version": CACHE_SCHEMA_VERSION,
         "params": _params(method, config),
         "video": _fingerprint(video_path),
-        "shot_count": expected_count,
+        "shot_count": len(shots),
+        "shot_intervals": _shot_intervals(shots),
     }
     if not isinstance(payload, dict) or any(
         payload.get(key) != value for key, value in expected.items()
@@ -106,7 +112,7 @@ def get_signatures(video_path, shots, method, config, cache_dir):
     cache_path = cache_dir / f"{video_path.stem}_{method}.pkl"
 
     signatures = _load_raw_cache(
-        cache_path, video_path, method, config, expected_count=len(shots)
+        cache_path, video_path, method, config, shots=shots
     )
     if signatures is None:
         kwargs = {}
@@ -128,6 +134,7 @@ def get_signatures(video_path, shots, method, config, cache_dir):
             "params": _params(method, config),
             "video": _fingerprint(video_path),
             "shot_count": len(shots),
+            "shot_intervals": _shot_intervals(shots),
             "signatures": signatures,
         }
         temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
