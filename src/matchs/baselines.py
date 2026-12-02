@@ -79,6 +79,8 @@ def boundaries_to_scenes(boundaries, duration):
 
 
 def build(step=30.0):
+    if not math.isfinite(float(step)) or step <= 0:
+        raise ValueError("Baseline grid step must be finite and positive")
     if not GT_DIR.is_dir():
         raise FileNotFoundError(f"Ground-truth directory not found: {GT_DIR}")
     gt_files = sorted(GT_DIR.glob("*.csv"))
