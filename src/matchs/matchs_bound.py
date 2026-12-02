@@ -54,9 +54,12 @@ class SceneEvaluator:
                     value = float(row[0])
                 except (ValueError, IndexError):
                     continue
-                if math.isfinite(value):
-                    values.append(value)
-        return sorted(set(values))
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError(f"Invalid shot timestamp in {path}: {value}")
+                values.append(value)
+        if any(right <= left for left, right in zip(values, values[1:])):
+            raise ValueError(f"Shot timestamps must be strictly increasing in {path}")
+        return values
 
     @staticmethod
     def _get_shot_idx(time, shots):
@@ -109,7 +112,6 @@ class SceneEvaluator:
         }
         return [index in matched_indices for index in range(len(gt))]
 
-    @staticmethod
     def _match(self, pred, gt, shots, tol_shots=0, tol_sec=0.0):
         """Maximum-cardinality one-to-one matching on sorted 1D boundaries."""
         if shots and tol_shots is not None:
@@ -157,14 +159,19 @@ class SceneEvaluator:
 
         pred_bounds = [float(value) for value in pred_bounds]
         gt_bounds = [float(value) for value in gt_bounds]
-        shots = sorted(set(float(value) for value in shots))
-        if any(not math.isfinite(value) for value in pred_bounds + gt_bounds + shots):
-            raise ValueError("All timestamps must be finite")
+        shots = [float(value) for value in shots]
+        if any(
+            not math.isfinite(value) or value < 0
+            for value in pred_bounds + gt_bounds + shots
+        ):
+            raise ValueError("All timestamps must be finite and non-negative")
+        if any(right <= left for left, right in zip(shots, shots[1:])):
+            raise ValueError("Shot timestamps must be strictly increasing")
 
         if scene_end is not None:
             scene_end = float(scene_end)
-            if not math.isfinite(scene_end):
-                raise ValueError("scene_end must be finite")
+            if not math.isfinite(scene_end) or scene_end <= 0:
+                raise ValueError("scene_end must be finite and positive")
             pred_bounds = self.filter_preds_to_gt_range(pred_bounds, [scene_end])
 
         if reach_tol_sec is None:
