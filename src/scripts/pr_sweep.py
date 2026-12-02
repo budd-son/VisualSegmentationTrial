@@ -44,10 +44,16 @@ def find_video(video: str):
     raw_dir = Path(CFG.paths.raw)
     if not raw_dir.is_absolute():
         raw_dir = PROJECT_ROOT / raw_dir
-    for path in sorted(raw_dir.glob(f"{video}.*")):
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f"Raw video not found: {video}")
+    allowed_extensions = {extension.lower() for extension in CFG.video_exts}
+    matches = sorted(
+        path for path in raw_dir.glob(f"{video}.*")
+        if path.is_file() and path.suffix.lower() in allowed_extensions
+    )
+    if len(matches) > 1:
+        raise RuntimeError(f"Multiple raw video files found for {video}: {matches}")
+    if not matches:
+        raise FileNotFoundError(f"Raw video not found: {video}")
+    return matches[0]
 
 
 def load_sigs(video: str, method: str):
