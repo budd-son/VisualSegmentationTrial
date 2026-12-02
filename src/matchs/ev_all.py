@@ -117,8 +117,10 @@ def _collect_random_baseline_films(
             raise RuntimeError(f"Missing/invalid shot timestamps for {name}")
 
         gt_all = load_bounds(gt_csv)
+        scene_ends = load_scene_ends(gt_csv)
+        annotated_end = scene_ends[-1] if scene_ends else None
         reachable_pairs = SceneEvaluator._reachable_pairs(
-            gt_all, shot_times, reach_tol_sec
+            gt_all, shot_times, reach_tol_sec, scene_end=annotated_end
         )
         gt_reachable = [gt_all[gt_index] for gt_index, _ in reachable_pairs]
         gt_indices = [cut_index for _, cut_index in reachable_pairs]
@@ -127,10 +129,9 @@ def _collect_random_baseline_films(
         if not pred_csv.is_file():
             raise FileNotFoundError(f"Missing prediction file: {pred_csv}")
         pred_times = load_bounds(pred_csv)
-        scene_ends = load_scene_ends(gt_csv)
-        if scene_ends:
+        if annotated_end is not None:
             pred_times = [
-                time for time in pred_times if time <= scene_ends[-1]
+                time for time in pred_times if time <= annotated_end
             ]
 
         films[name] = {
