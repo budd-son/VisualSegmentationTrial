@@ -249,9 +249,9 @@ class SceneEvaluator:
                 raise ValueError(f"Ground-truth file has no scene rows: {gt_path}")
             gt_bounds = scene_ends[:-1]
             shots = self._load_shots(shots_path)
-            if len(shots) < 2:
+            if not shots:
                 raise ValueError(
-                    f"Invalid or empty shot timestamps for {video}: {shots_path}"
+                    f"Missing shot timestamps for {video}: {shots_path}"
                 )
             pred_bounds = self._read_boundaries(pred_path)
             scene_end = scene_ends[-1] if clip_preds and scene_ends else None
