@@ -25,7 +25,15 @@ def get_all_metrics(tolerance=0, tol_sec=0.0, reach_tol_sec=1.0):
 
     evaluator = SceneEvaluator()
     results = {}
+    expected_videos = [path.stem for path in gt_dir.glob("*.csv")]
     for method, prediction_dir in methods.items():
+        prediction_path = Path(prediction_dir)
+        missing = [
+            video for video in expected_videos
+            if not (prediction_path / f"{video}_data.csv").is_file()
+        ]
+        if missing:
+            raise FileNotFoundError(f"{method}: missing predictions for {missing}")
         per_video = evaluator.evaluate_all(
             gt_dir=gt_dir,
             pred_dir=prediction_dir,
