@@ -75,8 +75,8 @@ class SceneEvaluator:
         at most one GT boundary reachable; this avoids an inflated ceiling when
         multiple GT boundaries fall near the same detected cut.
         """
-        if reach_tol_sec < 0:
-            raise ValueError("reach_tol_sec must be >= 0")
+        if not math.isfinite(float(reach_tol_sec)) or reach_tol_sec < 0:
+            raise ValueError("reach_tol_sec must be finite and >= 0")
         cut_times = list(shots)[1:] if shots else []
         if not cut_times:
             return [False] * len(gt)
@@ -131,12 +131,15 @@ class SceneEvaluator:
         self, pred_bounds, gt_bounds, shots,
         tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0, scene_end=None,
     ):
-        if tol_shots is not None and tol_shots < 0:
-            raise ValueError("tol_shots must be >= 0 or None")
-        if tol_sec < 0:
-            raise ValueError("tol_sec must be >= 0")
-        if reach_tol_sec is not None and reach_tol_sec < 0:
-            raise ValueError("reach_tol_sec must be >= 0 or None")
+        if tol_shots is not None:
+            if int(tol_shots) != tol_shots or tol_shots < 0:
+                raise ValueError("tol_shots must be a non-negative integer or None")
+        if not math.isfinite(float(tol_sec)) or tol_sec < 0:
+            raise ValueError("tol_sec must be finite and >= 0")
+        if reach_tol_sec is not None and (
+            not math.isfinite(float(reach_tol_sec)) or reach_tol_sec < 0
+        ):
+            raise ValueError("reach_tol_sec must be finite, >= 0, or None")
 
         pred_bounds = [float(value) for value in pred_bounds]
         gt_bounds = [float(value) for value in gt_bounds]
