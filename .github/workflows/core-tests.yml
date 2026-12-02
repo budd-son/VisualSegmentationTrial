@@ -16,8 +16,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install test dependency
-        run: python -m pip install --upgrade numpy
+      - name: Install test dependencies
+        run: python -m pip install --upgrade numpy pyyaml
       - name: Compile Python sources
         run: python -m compileall -q src tests
       - name: Run core tests
