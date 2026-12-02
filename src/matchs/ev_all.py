@@ -118,12 +118,16 @@ def random_baseline_summary(
             raise RuntimeError(f"Missing/invalid shot timestamps for {name}")
 
         gt_all = load_bounds(gt_csv)
+        cut_times = shot_times[1:]
         gt_reachable = [
             boundary for boundary in gt_all
-            if abs(shot_times[nearest_idx(boundary, shot_times)] - boundary)
+            if cut_times
+            and abs(cut_times[nearest_idx(boundary, cut_times)] - boundary)
             <= reach_tol_sec
         ]
-        gt_indices = [nearest_idx(time, shot_times) for time in gt_reachable]
+        gt_indices = [
+            nearest_idx(time, cut_times) + 1 for time in gt_reachable
+        ]
 
         pred_csv = pred_path / f"{name}_data.csv"
         pred_times = load_bounds(pred_csv) if pred_csv.is_file() else []
