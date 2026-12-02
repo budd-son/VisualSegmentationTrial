@@ -101,7 +101,7 @@ def _micro_metrics(tp, fp, fn):
 def random_baseline_summary(
     gt_dir, pred_dir, shots_dir,
     tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0,
-    n_iter=500, seed=0,
+    n_iter=500, seed=0, exclude=frozenset(),
 ):
     """Random cuts with the same per-film budget, micro-averaged per iteration."""
     if n_iter < 1:
@@ -113,6 +113,8 @@ def random_baseline_summary(
 
     for gt_csv in sorted(gt_path.glob("*.csv")):
         name = gt_csv.stem
+        if name in exclude:
+            continue
         shot_times = load_shots(shots_path / f"{name}_shots.csv")
         if len(shot_times) < 2:
             raise RuntimeError(f"Missing/invalid shot timestamps for {name}")
@@ -183,7 +185,20 @@ def run_eval(
     evaluator = SceneEvaluator()
     all_results = {}
 
+    expected_gt = [
+        path for path in Path(gt_dir).glob("*.csv")
+        if path.stem not in exclude
+    ]
     for method, pred_dir in methods.items():
+        prediction_dir = Path(pred_dir)
+        missing = [
+            path.stem for path in expected_gt
+            if not (prediction_dir / f"{path.stem}_data.csv").is_file()
+        ]
+        if missing:
+            raise FileNotFoundError(
+                f"{method}: missing prediction CSVs for {missing}"
+            )
         result = evaluator.evaluate_all(
             gt_dir=gt_dir,
             pred_dir=pred_dir,
@@ -259,6 +274,7 @@ def run_eval(
             gt_dir, methods[method], shots_dir,
             tol_shots=tol_shots, tol_sec=tol_sec,
             reach_tol_sec=reach_tol_sec, n_iter=500, seed=0,
+            exclude=exclude,
         )
         lift = micro_f1[method] / baseline["F1"] if baseline["F1"] else float("inf")
         lift_text = f"x{lift:.2f}" if lift != float("inf") else "∞"
