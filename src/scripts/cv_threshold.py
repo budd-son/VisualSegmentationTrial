@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -126,6 +127,7 @@ def main():
 
     evaluator = SceneEvaluator()
     rows = []
+    threshold_recommendations = {}
 
     for method in ("hsv", "clip", "dino"):
         print(f"\n========== LOO: {method.upper()} ==========")
@@ -234,10 +236,17 @@ def main():
         precision = tp / (tp + fp) if tp + fp else 0.0
         recall = tp / (tp + fn) if tp + fn else 0.0
         f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        median_threshold = float(np.median(fold_thresholds))
+        threshold_recommendations[method] = median_threshold
         print(
             f"OOF MICRO {method}: P={precision:.3f} R={recall:.3f} "
-            f"F1={f1:.3f}; median fold threshold={float(np.median(fold_thresholds)):.4f}"
+            f"F1={f1:.3f}; median fold threshold={median_threshold:.4f}"
         )
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    threshold_path = OUT_DIR / "loo_threshold_recommendations.json"
+    with threshold_path.open("w", encoding="utf-8") as file:
+        json.dump(threshold_recommendations, file, ensure_ascii=False, indent=2)
 
     report_path = OUT_DIR / "loo_metrics.csv"
     ensure_dir(str(OUT_DIR))
