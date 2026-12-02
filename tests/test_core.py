@@ -104,6 +104,12 @@ class EvaluatorTests(unittest.TestCase):
         mask = self.evaluator._reachable_mask([0.5, 10.2], [0.0, 10.0, 20.0], 1.0)
         self.assertEqual(mask, [False, True])
 
+    def test_each_detected_cut_makes_at_most_one_gt_reachable(self):
+        mask = self.evaluator._reachable_mask(
+            [9.5, 10.5], [0.0, 10.0, 20.0], 1.0
+        )
+        self.assertEqual(mask, [True, False])
+
     def test_unreachable_gt_is_reported_in_ceiling(self):
         result = self.evaluator.score(
             [10.0], [12.0], self.shots,
