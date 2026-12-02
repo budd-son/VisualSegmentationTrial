@@ -8,7 +8,6 @@ from pathlib import Path
 import numpy as np
 
 from src.histogram_method.centering import center_embeddings
-from src.histogram_method.shot_signature import shot_signature
 
 CACHE_SCHEMA_VERSION = 3
 EXTRACTION_VERSION = "uniform-three-frames-v2"
@@ -187,6 +186,8 @@ def get_signatures(video_path, shots, method, config, cache_dir):
                 "s_bins": hsv.s_bins,
                 "v_bins": hsv.v_bins,
             }
+        # Import heavy vision dependencies only when a cache miss requires extraction.
+        from src.histogram_method.shot_signature import shot_signature
         signatures = shot_signature(
             str(video_path), shots, method=method, **kwargs
         )
