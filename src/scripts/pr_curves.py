@@ -55,9 +55,7 @@ def main():
     if args.reach < 0:
         raise ValueError("--reach must be >= 0")
 
-    dataset_dir = PROJECT_ROOT / (
-        "data" if args.dataset == "ovsd" else "experiments" / Path("rai_scuola")
-    )
+    dataset_dir = (PROJECT_ROOT / "data") if args.dataset == "ovsd" else (PROJECT_ROOT / "experiments" / "rai_scuola")
     gt_dir = dataset_dir / "ground_truth"
     shots_dir = dataset_dir / "shots"
     if not gt_dir.is_dir():
