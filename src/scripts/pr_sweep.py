@@ -31,9 +31,9 @@ OUT_DIR = PROJECT_ROOT / "results"
 # Полный диапазон. HSV — пересечение гистограмм в [0, 1].
 # CLIP/DINOv2 после центрирования — косинус около нуля, бывают отрицательные.
 GRIDS = {
-    "hsv": np.round(np.arange(0.05, 0.96, 0.05), 2),
-    "clip": np.round(np.arange(-0.30, 0.96, 0.05), 2),
-    "dino": np.round(np.arange(-0.30, 0.96, 0.05), 2),
+    "hsv": np.round(np.arange(0.0, 1.001, 0.01), 3),
+    "clip": np.round(np.arange(-1.0, 1.001, 0.01), 3),
+    "dino": np.round(np.arange(-1.0, 1.001, 0.01), 3),
 }
 CONFIG_THR = {"hsv": CFG.grouping.threshold.hsv,
               "clip": CFG.grouping.threshold.clip,
@@ -78,8 +78,11 @@ def load_shot_times(video: str):
 
 def pred_bounds(sigs, thr, method):
     scenes = group_shots_by_hist(
-        sigs, threshold=float(thr), lookback=CFG.grouping.lookback,
-        min_duration=CFG.grouping.min_duration, min_shots=2, method=method,
+        sigs,
+        threshold=float(thr),
+        lookback=CFG.grouping.lookback,
+        min_distance=CFG.grouping.min_distance,
+        method=method,
     )
     return [s["end_time"] for s in scenes[:-1]]
 
@@ -179,7 +182,7 @@ def main():
     ax.set_ylim(-0.02, 1.02)
     ax.set_xlabel("Recall по достижимым GT")
     ax.set_ylabel("Precision")
-    ax.set_title("PR-кривые по сетке порогов (OVSD, допуск 0 шотов)")
+    ax.set_title("In-sample exploratory PR sweeps (OVSD, 0 shot tolerance)")
     ax.grid(True, alpha=0.3)
     ax.legend()
     fig.tight_layout()
