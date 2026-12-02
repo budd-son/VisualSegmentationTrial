@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import logging
 import math
@@ -36,6 +37,14 @@ def _cache_path(video_path: str, detector: str = "content", cache_dir=None) -> P
 
 def _metadata_path(cache_path: Path) -> Path:
     return cache_path.with_suffix(cache_path.suffix + ".meta.json")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _expected_metadata(video_path: Path, detector: str, threshold: float):
@@ -83,8 +92,12 @@ def _save_cache(path: Path, scene_data, metadata):
             writer = csv.DictWriter(file, fieldnames=["start_time", "end_time"])
             writer.writeheader()
             writer.writerows(scene_data)
+        saved_metadata = {
+            **metadata,
+            "cache_sha256": _sha256(temporary_csv),
+        }
         with temporary_meta.open("w", encoding="utf-8") as file:
-            json.dump(metadata, file, ensure_ascii=False, indent=2)
+            json.dump(saved_metadata, file, ensure_ascii=False, indent=2)
         temporary_csv.replace(path)
         temporary_meta.replace(_metadata_path(path))
     finally:
@@ -122,7 +135,14 @@ def detect_scenes(
         try:
             with metadata_path.open(encoding="utf-8") as file:
                 cached_metadata = json.load(file)
-            if cached_metadata == expected_metadata:
+            metadata_without_hash = {
+                key: value for key, value in cached_metadata.items()
+                if key != "cache_sha256"
+            }
+            checksum_matches = (
+                cached_metadata.get("cache_sha256") == _sha256(cache)
+            )
+            if metadata_without_hash == expected_metadata and checksum_matches:
                 logger.info("Loading validated shot cache: %s", cache)
                 return _load_cache(cache)
             logger.info("Shot cache metadata is stale; recomputing: %s", cache)
