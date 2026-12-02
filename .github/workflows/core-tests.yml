@@ -1,0 +1,24 @@
+name: Core tests
+
+on:
+  push:
+    branches:
+      - audit/fix-pipeline
+  pull_request:
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependency
+        run: python -m pip install --upgrade numpy
+      - name: Compile Python sources
+        run: python -m compileall -q src tests
+      - name: Run core tests
+        run: python -m unittest discover -s tests -v
