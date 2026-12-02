@@ -55,15 +55,14 @@ def load_content_times(stem: str) -> list[float]:
     return sorted(set(values))
 
 
-def unreachable(gt, shot_times, tolerance=REACH) -> int:
+def unreachable(gt, shot_times, annotated_end, tolerance=REACH) -> int:
     if not gt:
         return 0
-    # The evaluator expects the complete shot-start list, including time zero.
-    mask = SceneEvaluator._reachable_mask(gt, [0.0, *shot_times], tolerance)
-    if mask is None:
-        return len(gt)
+    # Detector output contains actual cuts only; prepend the initial frame.
+    mask = SceneEvaluator._reachable_mask(
+        gt, [0.0, *shot_times], tolerance, scene_end=annotated_end
+    )
     return sum(not reachable for reachable in mask)
-
 
 def run_detector(video: Path, name: str):
     scenes = detect(str(video), make_detector(name), show_progress=True)
