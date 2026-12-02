@@ -112,7 +112,7 @@ class SceneEvaluator:
     @staticmethod
     def _match(self, pred, gt, shots, tol_shots=0, tol_sec=0.0):
         """Maximum-cardinality one-to-one matching on sorted 1D boundaries."""
-        if shots:
+        if shots and tol_shots is not None:
             pred_values = [
                 self._get_shot_idx(value, shots) for value in sorted(pred)
             ]
