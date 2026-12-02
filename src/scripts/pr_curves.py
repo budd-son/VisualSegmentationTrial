@@ -87,7 +87,7 @@ def main():
         print(f"\n===== {method.upper()} =====")
         for video in videos:
             video_path = _find_video(raw_dir, video)
-            shot_records = detect_scenes(str(video_path))
+            shot_records = detect_scenes(str(video_path), cache_dir=shots_dir)
             signatures = get_signatures(
                 video_path, shot_records, method, config, args.cache
             )
