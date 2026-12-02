@@ -14,8 +14,10 @@ sys.path.insert(0, str(ROOT_DIR))
 LOGS_DIR = ROOT_DIR / "results" / "logs"
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
-sys.stdout.reconfigure(encoding='utf-8')
-sys.stderr.reconfigure(encoding='utf-8')
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
 
 def run_step(name, command, log_filename):
     print(f"\n{'=' * 60}")
