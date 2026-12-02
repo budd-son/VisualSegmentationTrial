@@ -1,8 +1,4 @@
-"""Leave-one-film-out threshold selection for the scene-boundary algorithm.
-
-For every held-out film, the threshold is selected using only the other films.
-Predictions for each held-out film are written to results/loo_predictions/<method>.
-"""
+"""Leave-one-film-out threshold selection for the shared boundary algorithm."""
 from __future__ import annotations
 
 import csv
@@ -37,18 +33,22 @@ REACH_TOL_SEC = 1.0
 
 
 def _find_video(stem: str):
-    matches = sorted(
-        path for path in RAW_DIR.glob(f"{stem}.*")
-        if path.is_file()
-    ) if RAW_DIR.is_dir() else []
+    if not RAW_DIR.is_dir():
+        return None
+    matches = sorted(path for path in RAW_DIR.glob(f"{stem}.*") if path.is_file())
     return matches[0] if matches else None
 
 
 def _load_shots(video_name: str):
     path = SHOTS_DIR / f"{video_name}_shots.csv"
     if not path.is_file():
-        return []
-    import csv
+        video_path = _find_video(video_name)
+        if video_path is None:
+            raise FileNotFoundError(f"Missing shot cache and raw video for {video_name}")
+        detect_scenes(str(video_path), force=True)
+    if not path.is_file():
+        raise FileNotFoundError(f"Shot detector did not create {path}")
+
     values = []
     with path.open(newline="", encoding="utf-8") as file:
         for row in csv.reader(file):
@@ -56,7 +56,10 @@ def _load_shots(video_name: str):
                 values.append(float(row[0]))
             except (ValueError, IndexError):
                 continue
-    return sorted(set(values))
+    values = sorted(set(values))
+    if not values:
+        raise ValueError(f"Empty shot-time cache: {path}")
+    return values
 
 
 def _load_gt(video_name: str, evaluator: SceneEvaluator):
@@ -73,10 +76,7 @@ def _extract_signatures(video_name: str, method: str):
         with cache_path.open("rb") as file:
             signatures = pickle.load(file)
         if not isinstance(signatures, list):
-            raise ValueError(
-                f"Unsupported signature cache format in {cache_path}; "
-                "expected a list of shot dictionaries."
-            )
+            raise ValueError(f"Unsupported signature cache format: {cache_path}")
     else:
         video_path = _find_video(video_name)
         if video_path is None:
@@ -86,18 +86,14 @@ def _extract_signatures(video_name: str, method: str):
         shots = detect_scenes(str(video_path))
         if not shots:
             raise RuntimeError(f"Shot detector returned no shots for {video_name}")
-
+        kwargs = {}
         if method == "hsv":
             h = CFG.signature.hsv
             kwargs = dict(
-                scale=h.scale, frame_step=h.frame_step,
-                h_bins=h.h_bins, s_bins=h.s_bins, v_bins=h.v_bins,
+                scale=h.scale, h_bins=h.h_bins,
+                s_bins=h.s_bins, v_bins=h.v_bins,
             )
-        elif method == "clip":
-            kwargs = {"frame_step": CFG.signature.clip.frame_step}
-        elif method == "dino":
-            kwargs = {"frame_step": CFG.signature.dino.frame_step}
-        else:
+        elif method not in ("clip", "dino"):
             raise ValueError(f"Unknown method: {method}")
 
         signatures = shot_signature(
@@ -117,7 +113,7 @@ def _extract_signatures(video_name: str, method: str):
     ]
     if missing:
         raise RuntimeError(
-            f"{video_name}/{method}: empty shot signatures at indices {missing[:20]}"
+            f"{video_name}/{method}: empty signatures at shot indices {missing[:20]}"
         )
     return signatures
 
@@ -133,8 +129,10 @@ def _threshold_candidates(train_scores):
         raise RuntimeError("No finite boundary scores in training films")
     if len(values) == 1:
         return [values[0] - 1e-6, values[0] + 1e-6]
-    mids = [(left + right) / 2 for left, right in zip(values, values[1:])]
-    return [values[0] - 1e-6, *mids, values[-1] + 1e-6]
+    midpoints = [
+        (left + right) / 2 for left, right in zip(values, values[1:])
+    ]
+    return [values[0] - 1e-6, *midpoints, values[-1] + 1e-6]
 
 
 def _scenes_from_scores(shots, scores, threshold):
@@ -150,14 +148,12 @@ def _scenes_from_scores(shots, scores, threshold):
     return scenes
 
 
-def _evaluate_fold(evaluator, video, scenes, shots, reach_tol=REACH_TOL_SEC):
+def _evaluate(evaluator, video, scenes, shot_times):
     gt, scene_end = _load_gt(video, evaluator)
     predicted = [scene["end_time"] for scene in scenes[:-1]]
     return evaluator.score(
-        predicted, gt, shots,
-        tol_shots=0,
-        reach_tol_sec=reach_tol,
-        scene_end=scene_end,
+        predicted, gt, shot_times, tol_shots=0,
+        reach_tol_sec=REACH_TOL_SEC, scene_end=scene_end,
     )
 
 
@@ -169,32 +165,27 @@ def main():
         raise RuntimeError("LOO requires at least two annotated films")
 
     evaluator = SceneEvaluator()
-    results_rows = []
+    rows = []
 
     for method in ("hsv", "clip", "dino"):
         print(f"\n========== LOO: {method.upper()} ==========")
-        signatures = {}
-        shot_times = {}
-        scores_by_video = {}
+        signatures, shot_times, scores_by_video = {}, {}, {}
 
         for video in videos:
             signatures[video] = _extract_signatures(video, method)
             shot_times[video] = _load_shots(video)
-            if not shot_times[video]:
-                raise RuntimeError(f"Missing shot-time cache for {video}")
-            if len(signatures[video]) != len(shot_times[video]) and len(signatures[video]) != len(
-                detect_scenes(str(_find_video(video)))
-            ):
+            if len(signatures[video]) != len(shot_times[video]):
                 raise RuntimeError(
-                    f"{video}/{method}: signature/shot count mismatch "
-                    f"({len(signatures[video])} signatures, {len(shot_times[video])} shot times)"
+                    f"{video}/{method}: {len(signatures[video])} signatures "
+                    f"but {len(shot_times[video])} shot timestamps. "
+                    "Regenerate mismatched caches; do not silently align them."
                 )
             scores_by_video[video] = boundary_scores(
                 signatures[video], method=method, window=CFG.grouping.lookback
             )
 
-        method_out = OUT_DIR / "loo_predictions" / method
-        ensure_dir(str(method_out))
+        output_dir = OUT_DIR / "loo_predictions" / method
+        ensure_dir(str(output_dir))
         fold_thresholds = []
 
         for test_video in videos:
@@ -205,55 +196,43 @@ def main():
 
             best = None
             for threshold in candidates:
-                total_tp = total_fp = total_fn = 0
-                total_pred = 0
+                tp = fp = fn = predicted_count = 0
                 for train_video in train_videos:
-                    scenes = _scenes_from_scores(
-                        signatures[train_video],
-                        scores_by_video[train_video],
+                    train_scenes = _scenes_from_scores(
+                        signatures[train_video], scores_by_video[train_video],
                         threshold,
                     )
-                    metrics = _evaluate_fold(
-                        evaluator, train_video, scenes, shot_times[train_video]
+                    metrics = _evaluate(
+                        evaluator, train_video, train_scenes, shot_times[train_video]
                     )
-                    total_tp += metrics["tp"]
-                    total_fp += metrics["fp"]
-                    total_fn += metrics["fn"]
-                    total_pred += metrics["n_pred"]
+                    tp += metrics["tp"]
+                    fp += metrics["fp"]
+                    fn += metrics["fn"]
+                    predicted_count += metrics["n_pred"]
 
-                precision = (
-                    total_tp / (total_tp + total_fp)
-                    if total_tp + total_fp else 0.0
-                )
-                recall = (
-                    total_tp / (total_tp + total_fn)
-                    if total_tp + total_fn else 0.0
-                )
+                precision = tp / (tp + fp) if tp + fp else 0.0
+                recall = tp / (tp + fn) if tp + fn else 0.0
                 f1 = (
                     2 * precision * recall / (precision + recall)
                     if precision + recall else 0.0
                 )
-                candidate_key = (f1, precision, -total_pred)
-                if best is None or candidate_key > best["key"]:
-                    best = {
-                        "key": candidate_key,
-                        "threshold": float(threshold),
-                        "train_f1": f1,
-                    }
+                key = (f1, precision, -predicted_count)
+                if best is None or key > best["key"]:
+                    best = {"key": key, "threshold": float(threshold)}
 
             threshold = best["threshold"]
             test_scenes = _scenes_from_scores(
-                signatures[test_video],
-                scores_by_video[test_video],
-                threshold,
+                signatures[test_video], scores_by_video[test_video], threshold
             )
-            metrics = _evaluate_fold(
+            metrics = _evaluate(
                 evaluator, test_video, test_scenes, shot_times[test_video]
             )
-            save_scenes(test_scenes, str(method_out / f"{test_video}_data.csv"))
+            save_scenes(
+                test_scenes, str(output_dir / f"{test_video}_data.csv")
+            )
             fold_thresholds.append(threshold)
 
-            results_rows.append({
+            rows.append({
                 "method": method,
                 "film": test_video,
                 "threshold": threshold,
@@ -269,13 +248,11 @@ def main():
             })
             print(
                 f"{test_video:<32} thr={threshold: .4f} "
-                f"P={metrics['precision']:.3f} "
-                f"R={metrics['recall']:.3f} "
-                f"F1={metrics['f1']:.3f} "
-                f"ceiling={metrics['ceiling']:.3f}"
+                f"P={metrics['precision']:.3f} R={metrics['recall']:.3f} "
+                f"F1={metrics['f1']:.3f} ceiling={metrics['ceiling']:.3f}"
             )
 
-        method_rows = [row for row in results_rows if row["method"] == method]
+        method_rows = [row for row in rows if row["method"] == method]
         tp = sum(row["tp"] for row in method_rows)
         fp = sum(row["fp"] for row in method_rows)
         fn = sum(row["fn"] for row in method_rows)
@@ -284,17 +261,17 @@ def main():
         f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
         print(
             f"OOF MICRO {method}: P={precision:.3f} R={recall:.3f} "
-            f"F1={f1:.3f}; median threshold={float(np.median(fold_thresholds)):.4f}"
+            f"F1={f1:.3f}; median fold threshold={float(np.median(fold_thresholds)):.4f}"
         )
 
     report_path = OUT_DIR / "loo_metrics.csv"
     ensure_dir(str(OUT_DIR))
     with report_path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(results_rows[0]))
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
         writer.writeheader()
-        writer.writerows(results_rows)
+        writer.writerows(rows)
     print(f"\nLOO metrics saved: {report_path}")
-    print(f"LOO predictions saved: {OUT_DIR / 'loo_predictions'}")
+    print(f"LOO predictions saved under: {OUT_DIR / 'loo_predictions'}")
 
 
 if __name__ == "__main__":
