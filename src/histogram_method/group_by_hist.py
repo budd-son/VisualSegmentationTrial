@@ -48,9 +48,11 @@ def boundary_scores(shots_with_sigs, method="hsv", window=3):
                 if math.isfinite(score):
                     pair_scores.append(score)
 
-        # Missing descriptors are not silently bridged: unknown boundary
-        # evidence is assigned minimum similarity and therefore becomes a cut.
-        scores.append(sum(pair_scores) / len(pair_scores) if pair_scores else float("-inf"))
+        if not pair_scores:
+            raise ValueError(
+                f"No valid descriptors available around candidate boundary after shot {cut - 1}"
+            )
+        scores.append(sum(pair_scores) / len(pair_scores))
     return scores
 
 
@@ -58,11 +60,15 @@ def select_boundaries(scores, threshold, min_distance=1):
     """Select low-similarity cuts. Higher thresholds produce more cuts."""
     if min_distance < 1:
         raise ValueError("min_distance must be >= 1")
+    if not math.isfinite(float(threshold)):
+        raise ValueError("threshold must be finite")
+    if any(not math.isfinite(float(score)) for score in scores):
+        raise ValueError("Boundary scores must all be finite")
 
     candidates = [
         (idx + 1, float(score))
         for idx, score in enumerate(scores)
-        if not math.isfinite(float(score)) or float(score) < threshold
+        if float(score) < threshold
     ]
     if min_distance == 1:
         return [idx for idx, _ in candidates]
