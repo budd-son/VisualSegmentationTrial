@@ -26,11 +26,12 @@ def make_detector(name: str = "content", threshold: float = 30.0):
     raise ValueError(f"Unknown detector: {name}")
 
 
-def _cache_path(video_path: str, detector: str = "content") -> Path:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+def _cache_path(video_path: str, detector: str = "content", cache_dir=None) -> Path:
+    target_dir = Path(cache_dir) if cache_dir is not None else CACHE_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
     stem = Path(video_path).stem
     suffix = "_shots.csv" if detector == "content" else f"_shots_{detector}.csv"
-    return CACHE_DIR / f"{stem}{suffix}"
+    return target_dir / f"{stem}{suffix}"
 
 
 def _metadata_path(cache_path: Path) -> Path:
@@ -104,6 +105,7 @@ def detect_scenes(
     threshold: float = 30.0,
     force: bool = False,
     detector: str = "content",
+    cache_dir=None,
 ):
     video_path = Path(video_path)
     if not video_path.is_file():
@@ -112,7 +114,7 @@ def detect_scenes(
         raise ValueError("Shot-detector threshold must be finite and positive")
 
     detector = detector.lower()
-    cache = _cache_path(str(video_path), detector)
+    cache = _cache_path(str(video_path), detector, cache_dir=cache_dir)
     expected_metadata = _expected_metadata(video_path, detector, threshold)
     metadata_path = _metadata_path(cache)
 
