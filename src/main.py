@@ -1,7 +1,6 @@
 import argparse
 import logging
 import sys
-import traceback
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +11,6 @@ from src.histogram_method.shot_signature import shot_signature
 from src.histogram_method.group_by_hist import group_shots_by_hist
 from src.histogram_method.centering import center_embeddings
 from src.scene_detect import detect_scenes
-from src.speech.speech_cache import get_speech, merge_scenes_through_speech
 from src.utils.config import load_config
 from src.utils.io_util import save_scenes, ensure_dir
 
@@ -34,7 +32,7 @@ def setup_logging(level="INFO", file_path=None):
     )
 
 
-def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
+def process_one(video_path, out_dir, cfg, method="hsv"):
     video_path = Path(video_path)
     stem = video_path.stem
     out_dir = Path(out_dir)
@@ -42,8 +40,7 @@ def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
 
     shots = detect_scenes(str(video_path))
     if not shots:
-        logging.warning("%s: shot detector returned no shots", stem)
-        return False
+        raise RuntimeError(f"{stem}: shot detector returned no shots")
 
     if method == "hsv":
         h = cfg.signature.hsv
@@ -70,7 +67,7 @@ def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
     ]
     if missing:
         raise RuntimeError(
-            f"{stem}/{method}: empty signatures for shot indices {missing[:20]}. "
+            f"{stem}/{method}: empty signatures at shot indices {missing[:20]}. "
             "Check the video/shot cache; invalid shots are not silently dropped."
         )
 
@@ -90,14 +87,6 @@ def process_one(video_path, out_dir, cfg, method="hsv", use_speech=False):
 
     ensure_dir(str(out_dir))
     save_scenes(scenes, str(csv_path))
-
-    if use_speech:
-        intervals = get_speech(str(video_path))
-        speech_scenes = merge_scenes_through_speech(scenes, intervals)
-        speech_dir = out_dir.parent / f"result_{method}_speech"
-        ensure_dir(str(speech_dir))
-        save_scenes(speech_scenes, str(speech_dir / f"{stem}_data.csv"))
-
     logging.info("%s/%s: %d shots -> %d scenes", stem, method, len(shots), len(scenes))
     return True
 
@@ -107,7 +96,6 @@ def main():
     parser.add_argument("--config", default=str(PROJECT_ROOT / "config.yaml"))
     parser.add_argument("--methods", nargs="+", choices=["hsv", "clip", "dino"],
                         default=["hsv", "clip", "dino"])
-    parser.add_argument("--speech", action="store_true")
     parser.add_argument("--limit", type=int, default=None)
     args = parser.parse_args()
 
@@ -143,14 +131,16 @@ def main():
         for index, video in enumerate(videos, 1):
             print(f"[{index}/{len(videos)}] {video.name}")
             try:
-                process_one(video, out_dir, cfg, method, args.speech)
+                process_one(video, out_dir, cfg, method)
             except Exception as exc:
                 logging.exception("Failed to process %s with %s", video.name, method)
                 failures.append((video.name, method, str(exc)))
 
     if failures:
-        details = "; ".join(f"{video}/{method}: {error}" for video, method, error in failures)
-        raise RuntimeError(f"{len(failures)} video/method jobs failed: {details}")
+        details = "; ".join(
+            f"{video}/{method}: {error}" for video, method, error in failures
+        )
+        raise RuntimeError(f"{len(failures)} video-method jobs failed: {details}")
 
 
 if __name__ == "__main__":
