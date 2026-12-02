@@ -100,6 +100,10 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(too_strict["tp"], 0)
         self.assertEqual(wide_enough["tp"], 1)
 
+    def test_initial_frame_is_not_a_candidate_cut(self):
+        mask = self.evaluator._reachable_mask([0.5, 10.2], [0.0, 10.0, 20.0], 1.0)
+        self.assertEqual(mask, [False, True])
+
     def test_unreachable_gt_is_reported_in_ceiling(self):
         result = self.evaluator.score(
             [10.0], [12.0], self.shots,
