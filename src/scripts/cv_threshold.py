@@ -132,11 +132,11 @@ def main():
         signatures, shot_times, scores_by_video = {}, {}, {}
 
         for video in videos:
-            shot_times[video] = _load_shots(video)
             video_path = _find_video(video)
             if video_path is None:
                 raise FileNotFoundError(f"Raw video required for cache validation: {video}")
             shot_records = detect_scenes(str(video_path))
+            shot_times[video] = _load_shots(video)
             if len(shot_records) != len(shot_times[video]):
                 raise RuntimeError(
                     f"{video}: shot cache count {len(shot_times[video])} "
