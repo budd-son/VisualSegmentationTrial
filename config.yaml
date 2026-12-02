@@ -17,7 +17,7 @@ signature:
     s_bins: 8
     v_bins: 8
   clip:
-    frame_step: 10      # CLIP тяжёлый, берём реже
+    frame_step: 10
   dino:
     frame_step: 10
 
@@ -26,11 +26,9 @@ grouping:
     hsv: 0.40
     clip: 0.60
     dino: 0.40
-
-  lookback: 5
-  min_duration: 5.0
-  k: 3.0
+  lookback: 3
+  min_distance: 1
 
 logging:
   level: INFO
-  file: null          # указать путь позже
+  file: null
