@@ -60,16 +60,22 @@ def _extract_three_frames(video_path, shots):
                 f"fps={fps}, frame_count={total_frames}"
             )
 
+        video_duration = total_frames / fps
         result = []
         for shot_index, shot in enumerate(shots):
             start_time = float(shot["start_time"])
             end_time = float(shot["end_time"])
             if not (math.isfinite(start_time) and math.isfinite(end_time)):
                 raise ValueError(f"Non-finite shot timestamps at index {shot_index}")
-            if end_time <= start_time:
+            if start_time < 0 or end_time <= start_time or start_time >= video_duration:
                 raise ValueError(
                     f"Invalid shot interval at index {shot_index}: "
-                    f"{start_time}..{end_time}"
+                    f"{start_time}..{end_time} for video duration {video_duration}"
+                )
+            if end_time > video_duration + (1.0 / fps):
+                raise ValueError(
+                    f"Shot {shot_index} ends after video duration: "
+                    f"{end_time} > {video_duration}"
                 )
 
             start_frame = max(0, min(total_frames - 1, int(math.floor(start_time * fps))))
