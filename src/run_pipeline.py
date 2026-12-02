@@ -50,7 +50,14 @@ def run_step(name, command, log_filename):
         sys.exit(1)
     except KeyboardInterrupt:
         print(f"\n[STOP] Прервано пользователем.")
-        sys.exit(0)
+        if "process" in locals() and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        sys.exit(130)
 
     print(f"[ok] Шаг '{name}' завершен. Лог: {log_path.name}")
 
@@ -65,16 +72,20 @@ def main():
         "01_loo.txt"
     )
 
-    # Шаг 2: Обновление порогов
-    print("\n⚠️  ВАЖНО: Возьмите медианные пороги по LOO для каждого метода из лога выше и обновите config.yaml")
-    print("   (например, если LOO выдал 'Средний порог: 0.65', поставьте hsv: 0.65)")
-    print(f"   Лог LOO: {LOGS_DIR / '01_loo.txt'}")
-    input("Нажмите Enter, чтобы продолжить...")
+    # Шаг 2: Используем медианные пороги, полученные только из LOO train-folds.
+    threshold_file = ROOT_DIR / "results" / "loo_threshold_recommendations.json"
+    if not threshold_file.is_file():
+        print(f"[ERROR] Не найден файл порогов: {threshold_file}")
+        sys.exit(1)
+    print(f"\n[ok] Пороги для полного прогона: {threshold_file}")
 
     # Шаг 3: Генерация предсказаний
     run_step(
         "Генерация предсказаний (main.py)",
-        [sys.executable, "src/main.py"],
+        [
+            sys.executable, "src/main.py",
+            "--thresholds-json", "results/loo_threshold_recommendations.json",
+        ],
         "02_predictions.txt"
     )
 
