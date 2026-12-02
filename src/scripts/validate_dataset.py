@@ -28,8 +28,8 @@ def probe_video(path: Path):
     command = [
         "ffprobe", "-v", "error",
         "-select_streams", "v:0",
-        "-show_entries", "stream=duration,duration_ts,time_base,nb_frames,avg_frame_rate,r_frame_rate",
-        "-show_entries", "format=duration",
+        "-show_entries",
+        "stream=duration,duration_ts,time_base,nb_frames,avg_frame_rate,r_frame_rate:format=duration",
         "-of", "json", str(path),
     ]
     completed = subprocess.run(
@@ -132,7 +132,10 @@ def validate(tolerance=1.0):
 
     rows = []
     errors = []
-    for gt_path in sorted(GT_DIR.glob("*.csv")):
+    gt_files = sorted(GT_DIR.glob("*.csv"))
+    if not gt_files:
+        raise RuntimeError(f"No GT CSV files found in {GT_DIR}")
+    for gt_path in gt_files:
         stem = gt_path.stem
         status = []
         try:
