@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 from pathlib import Path
 
 import matplotlib
@@ -87,6 +88,10 @@ def main():
         "clip": config.grouping.threshold.clip,
         "dino": config.grouping.threshold.dino,
     }
+    loo_threshold_path = ROOT / "results" / "loo_threshold_recommendations.json"
+    if loo_threshold_path.is_file():
+        with loo_threshold_path.open(encoding="utf-8") as file:
+            config_thresholds = json.load(file)
     tolerance_modes = [
         ("exact_shot", 0, 0.0, 1.0, "0 shot tolerance"),
         ("plus_minus_3_seconds", None, 3.0, 3.0, "±3 seconds"),
