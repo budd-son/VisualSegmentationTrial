@@ -50,11 +50,18 @@ def plot_pr_curve():
             marker, face, size = "o", "none", 150
             category = "in-sample"
 
-        ax.scatter(
-            point["r"], point["p"], color=color, facecolors=face,
-            s=size, marker=marker, edgecolor="black", linewidth=0.8,
-            zorder=5,
-        )
+        if face == "none":
+            ax.scatter(
+                point["r"], point["p"], facecolors="none",
+                edgecolors=color, s=size, marker=marker,
+                linewidth=1.2, zorder=5,
+            )
+        else:
+            ax.scatter(
+                point["r"], point["p"], color=face,
+                edgecolors="black", s=size, marker=marker,
+                linewidth=0.8, zorder=5,
+            )
         ax.annotate(
             method, (point["r"], point["p"]),
             xytext=(7, 7), textcoords="offset points", fontsize=9,
