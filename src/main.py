@@ -1,5 +1,7 @@
 import argparse
 import logging
+import json
+import math
 import sys
 from pathlib import Path
 
@@ -70,12 +72,38 @@ def main():
     parser.add_argument("--methods", nargs="+", choices=["hsv", "clip", "dino"],
                         default=["hsv", "clip", "dino"])
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--thresholds-json",
+        default=None,
+        help="optional JSON file with per-method thresholds (e.g. LOO medians)",
+    )
     args = parser.parse_args()
 
     config_path = Path(args.config)
     if not config_path.is_absolute():
         config_path = PROJECT_ROOT / config_path
     cfg = load_config(config_path)
+
+    if args.thresholds_json:
+        threshold_path = Path(args.thresholds_json)
+        if not threshold_path.is_absolute():
+            threshold_path = PROJECT_ROOT / threshold_path
+        if not threshold_path.is_file():
+            raise FileNotFoundError(f"Threshold recommendations not found: {threshold_path}")
+        with threshold_path.open(encoding="utf-8") as file:
+            recommendations = json.load(file)
+        expected_methods = {"hsv", "clip", "dino"}
+        if set(recommendations) != expected_methods:
+            raise ValueError(
+                f"Threshold JSON must contain exactly {sorted(expected_methods)}"
+            )
+        for method, value in recommendations.items():
+            value = float(value)
+            lower, upper = (0.0, 1.0) if method == "hsv" else (-1.0, 1.0)
+            if not math.isfinite(value) or not lower <= value <= upper:
+                raise ValueError(f"Invalid {method} threshold: {value}")
+            setattr(cfg.grouping.threshold, method, value)
+        logging.info("Using LOO median thresholds: %s", recommendations)
 
     raw_dir = Path(cfg.paths.raw)
     if not raw_dir.is_absolute():
