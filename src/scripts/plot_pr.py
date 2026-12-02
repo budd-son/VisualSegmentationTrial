@@ -41,14 +41,19 @@ def _allcuts_point(dataset, tol_shots, tol_sec, reach_sec):
         )
         if len(shot_times) < 2:
             continue
-        gt = evaluator._read_boundaries(gt_path)
+        scene_ends = evaluator._read_scene_ends(gt_path)
+        if not scene_ends:
+            continue
+        gt = scene_ends[:-1]
+        annotated_end = scene_ends[-1]
+        all_cuts = [time for time in shot_times[1:] if time <= annotated_end]
         mask = evaluator._reachable_mask(gt, shot_times, reach_sec)
         gt_reachable = [
             boundary for boundary, reachable in zip(gt, mask or [])
             if reachable
         ]
         counts = evaluator._match(
-            shot_times[1:], gt_reachable, shot_times,
+            all_cuts, gt_reachable, shot_times,
             tol_shots=tol_shots, tol_sec=tol_sec,
         )
         tp += counts[0]
