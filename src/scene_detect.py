@@ -6,11 +6,20 @@ import hashlib
 import json
 import logging
 import math
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from scenedetect import AdaptiveDetector, ContentDetector, ThresholdDetector, detect
 
 logger = logging.getLogger(__name__)
+
+
+def _scenedetect_version():
+    try:
+        return version("scenedetect")
+    except PackageNotFoundError:
+        return "not-installed"
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = PROJECT_ROOT / "data" / "shots"
@@ -56,6 +65,7 @@ def _expected_metadata(video_path: Path, detector: str, threshold: float):
         "video_mtime_ns": stat.st_mtime_ns,
         "detector": detector.lower(),
         "threshold": float(threshold) if detector.lower() == "content" else None,
+        "scenedetect_version": _scenedetect_version(),
     }
 
 
@@ -123,10 +133,11 @@ def detect_scenes(
     video_path = Path(video_path)
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
-    if not math.isfinite(float(threshold)) or threshold <= 0:
-        raise ValueError("Shot-detector threshold must be finite and positive")
-
     detector = detector.lower()
+    if detector == "content" and (
+        not math.isfinite(float(threshold)) or threshold <= 0
+    ):
+        raise ValueError("ContentDetector threshold must be finite and positive")
     cache = _cache_path(str(video_path), detector, cache_dir=cache_dir)
     expected_metadata = _expected_metadata(video_path, detector, threshold)
     metadata_path = _metadata_path(cache)
