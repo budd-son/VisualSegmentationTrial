@@ -123,6 +123,13 @@ def main():
         videos = videos[:args.limit]
     if not videos:
         raise RuntimeError(f"No supported videos found in {raw_dir}")
+    stems = [video.stem for video in videos]
+    duplicates = sorted({stem for stem in stems if stems.count(stem) > 1})
+    if duplicates:
+        raise RuntimeError(
+            f"Multiple raw video files share the same stem: {duplicates}. "
+            "Keep exactly one source file per annotated film."
+        )
 
     failures = []
     for method in args.methods:
