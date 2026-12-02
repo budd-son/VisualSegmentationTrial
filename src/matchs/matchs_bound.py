@@ -24,7 +24,7 @@ class SceneEvaluator:
         values = [float(row[end_key]) for row in rows]
         if any(not math.isfinite(value) for value in values):
             raise ValueError(f"Non-finite scene end timestamp in {path}")
-        if any(b < a for a, b in zip(values, values[1:])):
+        if any(right < left for left, right in zip(values, values[1:])):
             raise ValueError(f"Scene end timestamps are not monotonic in {path}")
         return values
 
@@ -80,15 +80,20 @@ class SceneEvaluator:
 
     @staticmethod
     def _match(pred, gt, shots, tol_shots=0, tol_sec=0.0):
-        """Maximum-cardinality one-to-one matching on sorted 1D boundaries."""
-        if shots:
+        """Maximum-cardinality one-to-one matching of ordered boundaries.
+
+        Set tol_shots=None to compare real timestamps in seconds. Otherwise
+        boundaries are mapped to their nearest detected shot and compared in
+        shot-index units.
+        """
+        if shots and tol_shots is not None:
             pred_values = sorted(SceneEvaluator._get_shot_idx(p, shots) for p in pred)
             gt_values = sorted(SceneEvaluator._get_shot_idx(g, shots) for g in gt)
-            tolerance = tol_shots
+            tolerance = float(tol_shots)
         else:
             pred_values = sorted(pred)
             gt_values = sorted(gt)
-            tolerance = tol_sec
+            tolerance = float(tol_sec)
 
         i = j = tp = 0
         while i < len(pred_values) and j < len(gt_values):
@@ -101,21 +106,30 @@ class SceneEvaluator:
                 i += 1
             else:
                 j += 1
-
         return tp, len(pred_values) - tp, len(gt_values) - tp
 
     def score(
         self, pred_bounds, gt_bounds, shots,
         tol_shots=0, tol_sec=0.0, reach_tol_sec=1.0, scene_end=None,
     ):
+        if tol_shots is not None and tol_shots < 0:
+            raise ValueError("tol_shots must be >= 0 or None")
+        if tol_sec < 0:
+            raise ValueError("tol_sec must be >= 0")
+        if reach_tol_sec is not None and reach_tol_sec < 0:
+            raise ValueError("reach_tol_sec must be >= 0 or None")
+
         pred_bounds = [float(value) for value in pred_bounds]
         gt_bounds = [float(value) for value in gt_bounds]
-        if any(not math.isfinite(value) for value in pred_bounds + gt_bounds):
-            raise ValueError("Prediction and GT timestamps must be finite")
         shots = sorted(set(float(value) for value in shots))
+        if any(not math.isfinite(value) for value in pred_bounds + gt_bounds + shots):
+            raise ValueError("All timestamps must be finite")
 
         if scene_end is not None:
-            pred_bounds = self.filter_preds_to_gt_range(pred_bounds, [float(scene_end)])
+            scene_end = float(scene_end)
+            if not math.isfinite(scene_end):
+                raise ValueError("scene_end must be finite")
+            pred_bounds = self.filter_preds_to_gt_range(pred_bounds, [scene_end])
 
         if reach_tol_sec is None:
             gt_reachable = list(gt_bounds)
@@ -124,12 +138,14 @@ class SceneEvaluator:
         else:
             mask = self._reachable_mask(gt_bounds, shots, reach_tol_sec)
             if mask is None:
-                # Without shot timestamps, reachability cannot be established.
                 gt_reachable = list(gt_bounds)
                 n_reachable = 0
                 ceiling = 0.0
             else:
-                gt_reachable = [g for g, reachable in zip(gt_bounds, mask) if reachable]
+                gt_reachable = [
+                    boundary for boundary, reachable in zip(gt_bounds, mask)
+                    if reachable
+                ]
                 n_reachable = len(gt_reachable)
                 ceiling = n_reachable / len(gt_bounds) if gt_bounds else 0.0
 
@@ -176,7 +192,6 @@ class SceneEvaluator:
             video = gt_path.stem
             pred_path = pred_dir / f"{video}_data.csv"
             shots_path = shots_dir / f"{video}_shots.csv"
-
             scene_ends = self._read_scene_ends(gt_path)
             gt_bounds = scene_ends[:-1]
             shots = self._load_shots(shots_path)
