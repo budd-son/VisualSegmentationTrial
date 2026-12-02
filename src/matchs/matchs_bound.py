@@ -223,13 +223,28 @@ class SceneEvaluator:
             video = gt_path.stem
             pred_path = pred_dir / f"{video}_data.csv"
             shots_path = shots_dir / f"{video}_shots.csv"
+
+            if not pred_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing predictions for {video}: {pred_path}. "
+                    "Refusing to interpret a missing result as zero detected boundaries."
+                )
+            if not shots_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing shot timestamps for {video}: {shots_path}. "
+                    "Shot-index evaluation requires the detector output."
+                )
+
             scene_ends = self._read_scene_ends(gt_path)
+            if not scene_ends:
+                raise ValueError(f"Ground-truth file has no scene rows: {gt_path}")
             gt_bounds = scene_ends[:-1]
             shots = self._load_shots(shots_path)
-            pred_bounds = (
-                self._read_boundaries(pred_path)
-                if pred_path.is_file() else []
-            )
+            if len(shots) < 2:
+                raise ValueError(
+                    f"Invalid or empty shot timestamps for {video}: {shots_path}"
+                )
+            pred_bounds = self._read_boundaries(pred_path)
             scene_end = scene_ends[-1] if clip_preds and scene_ends else None
             results[video] = self.score(
                 pred_bounds, gt_bounds, shots,
