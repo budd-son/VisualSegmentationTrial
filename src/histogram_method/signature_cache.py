@@ -97,7 +97,7 @@ def _load_raw_cache(cache_path, video_path, method, config, shots):
         return None
 
     signatures = payload.get("signatures")
-    _validate_signatures(signatures, expected_count, cache_path)
+    _validate_signatures(signatures, len(shots), cache_path)
     return signatures
 
 
