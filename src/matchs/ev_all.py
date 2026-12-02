@@ -214,6 +214,8 @@ def random_baseline_summary(
 
 def bootstrap_micro_ci(results, n_boot=2000, seed=42):
     """Percentile 95% CI for micro-F1 by resampling whole films."""
+    if n_boot < 1:
+        raise ValueError("n_boot must be >= 1")
     videos = sorted(results)
     if not videos:
         return 0.0, 0.0
@@ -230,6 +232,8 @@ def bootstrap_micro_ci(results, n_boot=2000, seed=42):
 
 def paired_bootstrap_difference(results_a, results_b, n_boot=2000, seed=42):
     """95% CI for paired micro-F1 difference A-B, resampling the same films."""
+    if n_boot < 1:
+        raise ValueError("n_boot must be >= 1")
     videos = sorted(set(results_a) & set(results_b))
     if not videos:
         return 0.0, 0.0, 0.0
@@ -260,6 +264,8 @@ def bootstrap_random_difference(
     n_boot=2000, seed=42,
 ):
     """Paired film bootstrap of method F1 minus budget-matched random F1."""
+    if n_boot < 1:
+        raise ValueError("n_boot must be >= 1")
     videos = sorted(set(method_results) & set(random_films))
     if not videos:
         return 0.0, 0.0, 0.0
