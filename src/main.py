@@ -135,6 +135,7 @@ def main():
     if not videos:
         raise RuntimeError(f"No supported videos found in {raw_dir}")
 
+    failures = []
     for method in args.methods:
         out_dir = DATA / f"result_{method}"
         ensure_dir(str(out_dir))
@@ -143,8 +144,13 @@ def main():
             print(f"[{index}/{len(videos)}] {video.name}")
             try:
                 process_one(video, out_dir, cfg, method, args.speech)
-            except Exception:
+            except Exception as exc:
                 logging.exception("Failed to process %s with %s", video.name, method)
+                failures.append((video.name, method, str(exc)))
+
+    if failures:
+        details = "; ".join(f"{video}/{method}: {error}" for video, method, error in failures)
+        raise RuntimeError(f"{len(failures)} video/method jobs failed: {details}")
 
 
 if __name__ == "__main__":
