@@ -154,7 +154,7 @@ def main():
 
     for method in ("hsv", "clip", "dino"):
         print(f"\n========== LOO: {method.upper()} ==========")
-        signatures, shot_times, scores_by_video = {}, {}, {}
+        signatures, shot_times, scores_by_video, scene_end_by_video = {}, {}, {}, {}
 
         for video in videos:
             video_path = _find_video(video)
@@ -180,6 +180,7 @@ def main():
                     f"but {len(shot_times[video])} shot timestamps. "
                     "Regenerate mismatched caches; do not silently align them."
                 )
+            _, scene_end_by_video[video] = _load_gt(video, evaluator)
             scores_by_video[video] = boundary_scores(
                 signatures[video], method=method, window=CFG.grouping.lookback
             )
@@ -190,9 +191,15 @@ def main():
 
         for test_video in videos:
             train_videos = [video for video in videos if video != test_video]
-            candidates = _threshold_candidates({
-                video: scores_by_video[video] for video in train_videos
-            })
+            train_scores = {
+                video: [
+                    scores_by_video[video][cut_index - 1]
+                    for cut_index in range(1, len(shot_times[video]))
+                    if shot_times[video][cut_index] <= scene_end_by_video[video]
+                ]
+                for video in train_videos
+            }
+            candidates = _threshold_candidates(train_scores)
 
             best = None
             for threshold in candidates:
