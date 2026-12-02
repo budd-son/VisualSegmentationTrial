@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import csv
-import pickle
 import sys
 from pathlib import Path
 
@@ -12,9 +11,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.histogram_method.centering import center_embeddings
 from src.histogram_method.group_by_hist import boundary_scores, select_boundaries, _make_scene
-from src.histogram_method.shot_signature import shot_signature
+from src.histogram_method.signature_cache import get_signatures
 from src.matchs.matchs_bound import SceneEvaluator
 from src.scene_detect import detect_scenes
 from src.utils.config import load_config
@@ -70,53 +68,13 @@ def _load_gt(video_name: str, evaluator: SceneEvaluator):
     return scene_ends[:-1], scene_ends[-1]
 
 
-def _extract_signatures(video_name: str, method: str):
-    cache_path = CACHE_DIR / f"{video_name}_{method}.pkl"
-    if cache_path.is_file():
-        with cache_path.open("rb") as file:
-            signatures = pickle.load(file)
-        if not isinstance(signatures, list):
-            raise ValueError(f"Unsupported signature cache format: {cache_path}")
-    else:
-        video_path = _find_video(video_name)
-        if video_path is None:
-            raise FileNotFoundError(
-                f"No signature cache and no source video found for {video_name}"
-            )
-        shots = detect_scenes(str(video_path))
-        if not shots:
-            raise RuntimeError(f"Shot detector returned no shots for {video_name}")
-        kwargs = {}
-        if method == "hsv":
-            h = CFG.signature.hsv
-            kwargs = dict(
-                scale=h.scale, h_bins=h.h_bins,
-                s_bins=h.s_bins, v_bins=h.v_bins,
-            )
-        elif method not in ("clip", "dino"):
-            raise ValueError(f"Unknown method: {method}")
-
-        signatures = shot_signature(
-            str(video_path), shots, method=method, **kwargs
+def _extract_signatures(video_name: str, method: str, shots):
+    video_path = _find_video(video_name)
+    if video_path is None:
+        raise FileNotFoundError(
+            f"Source video is required to validate/rebuild signature cache: {video_name}"
         )
-        if method in ("clip", "dino"):
-            signatures = center_embeddings(signatures, method)
-        ensure_dir(str(CACHE_DIR))
-        with cache_path.open("wb") as file:
-            pickle.dump(signatures, file)
-
-    if not signatures:
-        raise RuntimeError(f"Empty signature cache: {cache_path}")
-    missing = [
-        index for index, shot in enumerate(signatures)
-        if not shot.get("signature")
-    ]
-    if missing:
-        raise RuntimeError(
-            f"{video_name}/{method}: empty signatures at shot indices {missing[:20]}"
-        )
-    return signatures
-
+    return get_signatures(video_path, shots, method, CFG, CACHE_DIR)
 
 def _threshold_candidates(train_scores):
     values = sorted({
@@ -172,8 +130,17 @@ def main():
         signatures, shot_times, scores_by_video = {}, {}, {}
 
         for video in videos:
-            signatures[video] = _extract_signatures(video, method)
             shot_times[video] = _load_shots(video)
+            video_path = _find_video(video)
+            if video_path is None:
+                raise FileNotFoundError(f"Raw video required for cache validation: {video}")
+            shot_records = detect_scenes(str(video_path))
+            if len(shot_records) != len(shot_times[video]):
+                raise RuntimeError(
+                    f"{video}: shot cache count {len(shot_times[video])} "
+                    f"does not match detector output {len(shot_records)}"
+                )
+            signatures[video] = _extract_signatures(video, method, shot_records)
             if len(signatures[video]) != len(shot_times[video]):
                 raise RuntimeError(
                     f"{video}/{method}: {len(signatures[video])} signatures "
