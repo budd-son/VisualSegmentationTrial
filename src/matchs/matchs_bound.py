@@ -68,22 +68,27 @@ class SceneEvaluator:
         return idx if shots[idx] - time < time - shots[idx - 1] else idx - 1
 
     @staticmethod
-    def _reachable_pairs(gt, shots, reach_tol_sec=1.0):
-        """Return maximum one-to-one (GT-index, cut-index) matches in seconds."""
+    def _reachable_pairs(gt, shots, reach_tol_sec=1.0, scene_end=None):
+        """Return maximum one-to-one GT/cut matches within the annotated range."""
         if not math.isfinite(float(reach_tol_sec)) or reach_tol_sec < 0:
             raise ValueError("reach_tol_sec must be finite and >= 0")
-        cut_times = list(shots)[1:] if shots else []
-        if not cut_times:
+        cut_pairs = [
+            (index, float(time))
+            for index, time in enumerate(shots or [])
+            if index > 0 and (scene_end is None or float(time) <= scene_end)
+        ]
+        if not cut_pairs:
             return []
 
         ordered_gt = sorted(enumerate(gt), key=lambda item: item[1])
         i = j = 0
         pairs = []
-        while i < len(ordered_gt) and j < len(cut_times):
+        while i < len(ordered_gt) and j < len(cut_pairs):
             original_index, gt_time = ordered_gt[i]
-            delta = gt_time - cut_times[j]
+            cut_index, cut_time = cut_pairs[j]
+            delta = gt_time - cut_time
             if abs(delta) <= reach_tol_sec:
-                pairs.append((original_index, j + 1))
+                pairs.append((original_index, cut_index))
                 i += 1
                 j += 1
             elif delta < -reach_tol_sec:
@@ -93,11 +98,11 @@ class SceneEvaluator:
         return pairs
 
     @staticmethod
-    def _reachable_mask(gt, shots, reach_tol_sec=1.0):
-        """Boolean mask from maximum one-to-one matching to actual shot cuts."""
+    def _reachable_mask(gt, shots, reach_tol_sec=1.0, scene_end=None):
+        """Boolean mask from one-to-one matching to cuts inside the GT range."""
         matched_indices = {
             gt_index for gt_index, _ in SceneEvaluator._reachable_pairs(
-                gt, shots, reach_tol_sec
+                gt, shots, reach_tol_sec, scene_end
             )
         }
         return [index in matched_indices for index in range(len(gt))]
@@ -163,7 +168,9 @@ class SceneEvaluator:
             n_reachable = len(gt_bounds)
             ceiling = 1.0 if gt_bounds else 0.0
         else:
-            mask = self._reachable_mask(gt_bounds, shots, reach_tol_sec)
+            mask = self._reachable_mask(
+                gt_bounds, shots, reach_tol_sec, scene_end=scene_end
+            )
             if mask is None:
                 gt_reachable = []
                 n_reachable = 0
