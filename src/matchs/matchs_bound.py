@@ -69,15 +69,33 @@ class SceneEvaluator:
 
     @staticmethod
     def _reachable_mask(gt, shots, reach_tol_sec=1.0):
-        """Mark GT boundaries near an actual cut (shot starts after the first)."""
+        """Maximum one-to-one matching of GT boundaries to actual shot cuts.
+
+        The initial frame at time zero is not a cut. Each detected cut can make
+        at most one GT boundary reachable; this avoids an inflated ceiling when
+        multiple GT boundaries fall near the same detected cut.
+        """
+        if reach_tol_sec < 0:
+            raise ValueError("reach_tol_sec must be >= 0")
         cut_times = list(shots)[1:] if shots else []
         if not cut_times:
             return [False] * len(gt)
-        return [
-            abs(cut_times[SceneEvaluator._get_shot_idx(boundary, cut_times)] - boundary)
-            <= reach_tol_sec
-            for boundary in gt
-        ]
+
+        ordered_gt = sorted(enumerate(gt), key=lambda item: item[1])
+        i = j = 0
+        matched_gt = set()
+        while i < len(ordered_gt) and j < len(cut_times):
+            original_index, gt_time = ordered_gt[i]
+            delta = gt_time - cut_times[j]
+            if abs(delta) <= reach_tol_sec:
+                matched_gt.add(original_index)
+                i += 1
+                j += 1
+            elif delta < -reach_tol_sec:
+                i += 1
+            else:
+                j += 1
+        return [index in matched_gt for index in range(len(gt))]
 
     @staticmethod
     def _match(pred, gt, shots, tol_shots=0, tol_sec=0.0):
