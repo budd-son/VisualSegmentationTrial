@@ -24,11 +24,16 @@ from src.matchs.matchs_bound import SceneEvaluator
 from src.utils.config import load_config
 
 
-def _find_video(raw_dir, video):
-    for path in sorted(Path(raw_dir).glob(f"{video}.*")):
-        if path.is_file():
-            return path
-    raise FileNotFoundError(f"Raw video not found for {video} in {raw_dir}")
+def _find_video(raw_dir, video, allowed_extensions):
+    matches = sorted(
+        path for path in Path(raw_dir).glob(f"{video}.*")
+        if path.is_file() and path.suffix.lower() in allowed_extensions
+    )
+    if len(matches) > 1:
+        raise RuntimeError(f"Multiple raw video files found for {video}: {matches}")
+    if not matches:
+        raise FileNotFoundError(f"Raw video not found for {video} in {raw_dir}")
+    return matches[0]
 
 
 def _predicted_boundaries(shots, scores, threshold, min_distance):
@@ -59,6 +64,7 @@ def main():
     if not raw_dir.is_absolute():
         raw_dir = PROJECT_ROOT / raw_dir
     config = load_config(PROJECT_ROOT / "config.yaml")
+    allowed_extensions = {extension.lower() for extension in config.video_exts}
     if not gt_dir.is_dir():
         raise FileNotFoundError(gt_dir)
 
@@ -86,7 +92,7 @@ def main():
         film_data = []
         print(f"\n===== {method.upper()} =====")
         for video in videos:
-            video_path = _find_video(raw_dir, video)
+            video_path = _find_video(raw_dir, video, allowed_extensions)
             shot_records = detect_scenes(str(video_path), cache_dir=shots_dir)
             signatures = get_signatures(
                 video_path, shot_records, method, config, args.cache
