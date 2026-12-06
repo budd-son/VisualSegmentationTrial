@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\ED_1024.avi",
+  "video_size_bytes": 445866736,
+  "video_mtime_ns": 1793726216695038200,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "a967540a1723e412867133113bb7c8815f7df866f637d9c95bedc4afb8299fce"
+}

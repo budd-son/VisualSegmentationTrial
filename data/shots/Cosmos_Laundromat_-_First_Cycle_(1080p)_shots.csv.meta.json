@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\Cosmos_Laundromat_-_First_Cycle_(1080p).mp4",
+  "video_size_bytes": 220087570,
+  "video_mtime_ns": 1793726209294898300,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "14553e88e8fd33488556e0d7a7d5844bf1b0fca99ec1a0087706cd3579b2f06d"
+}

@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\big_buck_bunny_480p_stereo.avi",
+  "video_size_bytes": 400455228,
+  "video_mtime_ns": 1793726323168054600,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "9dfbb0a758d90457a14ec831ac255ce2c734b773e035fed67367a072f0822fd0"
+}

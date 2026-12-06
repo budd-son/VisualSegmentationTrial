@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\Oceania.avi",
+  "video_size_bytes": 735293440,
+  "video_mtime_ns": 1793726251220961300,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "3a5abd3138160da722f93cce887067cacfb48b84f0c03796cf0347d6ee26f074"
+}

@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\Boy_Who_Never_Slept.mp4",
+  "video_size_bytes": 227703026,
+  "video_mtime_ns": 1793726196758218200,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "ecac5d5f785ddd1e5bebe96afa5327a63e8f008e84ac5735331c45b455b2dfef"
+}

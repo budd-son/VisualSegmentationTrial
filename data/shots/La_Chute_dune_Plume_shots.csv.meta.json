@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\La_Chute_dune_Plume.mp4",
+  "video_size_bytes": 70545301,
+  "video_mtime_ns": 1793726238003102900,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "6d30bb0a127e03296972c4ab00cb3037ee15760ab5a9595dff3ea52aa9d5631f"
+}

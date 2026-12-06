@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\Fires_Beneath_Water.avi",
+  "video_size_bytes": 730105040,
+  "video_mtime_ns": 1793726228405711900,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "e817f5673cdc17ee5207f44ff7fc9055bfbe72c501dd206fba26b8897c6a6d6f"
+}

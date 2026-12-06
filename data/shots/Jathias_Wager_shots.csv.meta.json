@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\Jathias_Wager.mp4",
+  "video_size_bytes": 284092611,
+  "video_mtime_ns": 1793726236926667300,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "94dfabe6f222cab37c59e0bf1f1a944ddf23a777b9e02e7854c011cb249f9482"
+}

@@ -1,0 +1,32 @@
+{
+ "dataset": "rai",
+ "alignment": {
+  "per_film_length_mismatch": {},
+  "summary": {
+   "n": 116,
+   "median_offset_s": 0.0,
+   "within_0_2s": 0.7586206896551724,
+   "within_1s": 0.7672413793103449
+  },
+  "lowest_reach": [
+   {
+    "film": "5",
+    "reach": 0.25,
+    "shots": 16,
+    "gt": 12
+   },
+   {
+    "film": "4",
+    "reach": 0.42857142857142855,
+    "shots": 93,
+    "gt": 21
+   }
+  ]
+ },
+ "random_baseline_check": {
+  "analytic": 7.047713256960224,
+  "monte_carlo": 7.165000000000001,
+  "repeats": 200,
+  "rel_diff": 0.016641815403591585
+ }
+}

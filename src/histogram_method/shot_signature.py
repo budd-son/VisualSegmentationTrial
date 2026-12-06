@@ -1,9 +1,7 @@
-import numpy as np
 import cv2
 import torch
-from pathlib import Path
 
-# --- ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ДЛЯ МОДЕЛЕЙ ---
+
 _CLIP_MODEL = None
 _CLIP_PREPROCESS = None
 _DINO_MODEL = None

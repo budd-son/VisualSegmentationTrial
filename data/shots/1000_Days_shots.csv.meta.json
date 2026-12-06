@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\1000_Days.mov",
+  "video_size_bytes": 935860561,
+  "video_mtime_ns": 1793726192113816000,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "6ca1b6fbce0c63ecc3a8a60e80e36ecf19137054d7afd836884ab841c40b8179"
+}

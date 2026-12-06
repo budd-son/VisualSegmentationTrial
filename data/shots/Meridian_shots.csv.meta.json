@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\Meridian.mp4",
+  "video_size_bytes": 99435597,
+  "video_mtime_ns": 1793726239535727600,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "e303ea22f44c7654805e2bd91a5caaaf236b349d64a6690f11de8ca68aa26e17"
+}

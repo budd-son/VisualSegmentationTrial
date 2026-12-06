@@ -1,0 +1,9 @@
+{
+  "video_path": "C:\\Users\\Соня\\PycharmProjects\\VisualSegmentationTrial\\data\\raw\\CH7.mp4",
+  "video_size_bytes": 456924071,
+  "video_mtime_ns": 1793726205373905800,
+  "detector": "content",
+  "threshold": 30.0,
+  "scenedetect_version": "0.7.1",
+  "cache_sha256": "56cd2bc114ec3fd30dd807ab23c6e497c9e8f966a0c3c3f18fa4ae7197ee8b9d"
+}

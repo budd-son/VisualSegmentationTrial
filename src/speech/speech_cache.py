@@ -49,16 +49,22 @@ def merge_intervals(intervals, merge_gap=0.3, min_len=0.3):
     return [(s, e) for s, e in out if e - s >= min_len]
 
 
-def _get_vad():
-    global _VAD
-    if _VAD is None:
-        import torch
-        print("[VAD] Загрузка Silero VAD...")
-        model, utils = torch.hub.load(repo_or_dir="snakers4/silero-vad", model="silero_vad",
-                                      force_reload=False, onnx=False)
-        _VAD = (model, utils[0])                 # utils[0] = get_speech_timestamps
-    return _VAD
+from pathlib import Path
+import torch
 
+
+def _get_vad():
+    repo_dir = Path(r"C:\ml_models\silero-vad")
+
+    model, utils = torch.hub.load(
+        repo_or_dir=str(repo_dir),
+        model="silero_vad",
+        source="local",
+        force_reload=False,
+        onnx=False
+    )
+
+    return model, utils[0]
 
 def _read_audio(video_path):
     """Моно float32 [-1, 1], 16 кГц, через ffmpeg (поток в stdout)."""
