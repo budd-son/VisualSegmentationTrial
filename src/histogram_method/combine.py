@@ -1,136 +1,66 @@
-import csv
+"""OR / AND над границами двух методов (работает с папками result_*).
+
+    python src/histogram_method/combine.py [--datasets ovsd rai]
+
+Пишет result_hsv_dino_or, result_hsv_clip_or, result_hsv_dino_and (имя = <метод1>_<метод2>_<режим>).
+OR: объединение границ, ближе tol шотов друг к другу схлопываются в одну.
+AND: граница первого метода сохраняется, только если рядом (в пределах tol шотов) есть граница второго.
+"""
+import argparse
+import sys
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DATA = PROJECT_ROOT / "data"
-SHOTS_DIR = DATA / "shots"
-GT_DIR = DATA / "ground_truth"
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.matchs.eval_utils import load_bounds, load_shots, nearest_idx
+from src.utils.datasets import get_datasets
+from src.utils.io_util import boundaries_to_scenes, save_scenes
+
+COMBOS = [("hsv", "dino", "or", 1), ("hsv", "clip", "or", 1), ("hsv", "dino", "and", 0)]
 
 
-def load_boundaries(csv_path):
-    """Читает границы (end_time) из файла предсказаний."""
-    if not csv_path.exists():
-        return []
-    bounds = []
-    with open(csv_path, newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        # Берем end_time всех сцен, кроме последней
-        for r in rows[:-1]:
-            bounds.append(float(r["end_time"]))
-    return bounds
-
-
-def load_shots(video_name):
-    """Читает таймкоды всех склеек из кэша."""
-    path = SHOTS_DIR / f"{video_name}_shots.csv"
-    if not path.exists():
-        return []
-    shots = []
-    with open(path, newline="", encoding="utf-8") as f:
-        for row in csv.reader(f):
-            if row:
-                try:
-                    shots.append(float(row[0]))  # start_time шота
-                except ValueError:
-                    pass
-    return sorted(list(set(shots)))
-
-
-def get_shot_idx(time, shots):
-    """Находит индекс ближайшего шота."""
-    if not shots: return -1
-    import bisect
-    idx = bisect.bisect_left(shots, time)
-    if idx == 0: return 0
-    if idx == len(shots): return len(shots) - 1
-    return idx if shots[idx] - time < time - shots[idx - 1] else idx - 1
-
-
-def combine_two_methods(m1_bounds, m2_bounds, shots, mode="or", tol=1):
-    """Комбинирует два списка границ."""
-    if not shots: return []
-
-    idx1 = set(get_shot_idx(t, shots) for t in m1_bounds)
-    idx2 = set(get_shot_idx(t, shots) for t in m2_bounds)
-
-    combined_idx = set()
-
+def combine_two_methods(b1, b2, shots, mode, tol=1):
+    """Границы (секунды) двух методов -> индексы шотов -> OR/AND -> список индексов."""
+    i1 = sorted({nearest_idx(t, shots) for t in b1})
+    i2 = sorted({nearest_idx(t, shots) for t in b2})
     if mode == "and":
-        combined_idx = idx1 & idx2
-    elif mode == "or":
-        # Объединяем, но убираем дубликаты (если разница в 1 шот)
-        all_idx = sorted(idx1 | idx2)
-        for idx in all_idx:
-            if not combined_idx or idx - max(combined_idx) > tol:
-                combined_idx.add(idx)
-
-    # Возвращаем время (start_time) этих шотов
-    return [shots[i] for i in sorted(combined_idx) if i < len(shots)]
+        return [i for i in i1 if i2 and min(abs(i - j) for j in i2) <= tol]
+    if mode == "or":
+        out = []
+        for i in sorted(set(i1) | set(i2)):
+            if not out or i - out[-1] > tol:
+                out.append(i)
+        return out
+    raise ValueError(f"mode должен быть 'or' или 'and', получено {mode!r}")
 
 
-def save_boundaries(bounds, video_name, out_dir):
-    """Сохраняет объединенные границы в формате сцен."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{video_name}_data.csv"
-
-    # Получаем длительность последней сцены из shots
-    shots = load_shots(video_name)
-    duration = shots[-1] if shots else 0.0
-    if not shots:
-        return
-
-    # Нам нужна длительность видео. Берем из GT или последнего шота
-    # Проще всего взять end_time последнего шота из файла shots
-    shots_path = SHOTS_DIR / f"{video_name}_shots.csv"
-    with open(shots_path, newline="", encoding="utf-8") as f:
-        rows = list(csv.reader(f))
-        if rows:
-            try:
-                duration = float(rows[-1][1])  # end_time последнего шота
-            except (ValueError, IndexError):
-                pass
-
-    pts = [0.0] + bounds + [duration]
-    scenes = []
-    for i, (start, end) in enumerate(zip(pts, pts[1:])):
-        scenes.append({
-            "scene_id": i,
-            "start_time": start,
-            "end_time": end,
-            "cuts": 1  # Условно
-        })
-
-    with open(out_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["scene_id", "start_time", "end_time", "cuts"])
-        writer.writeheader()
-        writer.writerows(scenes)
+def run(datasets):
+    for ds in datasets:
+        for m1, m2, mode, tol in COMBOS:
+            d1, d2 = ds.result_dir(m1), ds.result_dir(m2)
+            if not d1.is_dir() or not d2.is_dir():
+                print(f"[combine] {ds.name}: нет result_{m1} или result_{m2}, пропуск")
+                continue
+            n = 0
+            for f1 in sorted(d1.glob("*_data.csv")):
+                video = f1.name.replace("_data.csv", "")
+                f2 = d2 / f1.name
+                shots = load_shots(ds.shots_dir / f"{video}_shots.csv")
+                if not f2.exists() or not shots:
+                    continue
+                idx = combine_two_methods(load_bounds(f1), load_bounds(f2), shots, mode, tol)
+                scenes = boundaries_to_scenes([shots[i] for i in idx], shots[0], shots[-1])
+                save_scenes(scenes, str(ds.result_dir(f"{m1}_{m2}_{mode}") / f1.name))
+                n += 1
+            print(f"[combine] {ds.name}: {m1}_{m2}_{mode}: {n} видео")
 
 
 def main():
-    videos = sorted([p.stem for p in GT_DIR.glob("*.csv")])
-
-    # Наши комбинации
-    combos = [
-        ("hsv_dino", "hsv", "dino", "or"),
-        ("hsv_clip", "hsv", "clip", "or"),
-        ("hsv_dino", "hsv", "dino", "and"),  # Для сравнения
-    ]
-
-    for combo_name, m1, m2, mode in combos:
-        # Если это уже сделано, пропускаем
-        out_dir = DATA / f"result_{combo_name}_{mode}"
-        print(f"\n=== Комбинация: {m1.upper()} + {m2.upper()} ({mode.upper()}) ===")
-
-        for video in videos:
-            b1 = load_boundaries(DATA / f"result_{m1}" / f"{video}_data.csv")
-            b2 = load_boundaries(DATA / f"result_{m2}" / f"{video}_data.csv")
-            shots = load_shots(video)
-
-            combined = combine_two_methods(b1, b2, shots, mode=mode, tol=1)
-            save_boundaries(combined, video, out_dir)
-
-        print(f"Сохранено в {out_dir.name}")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--datasets", nargs="+", default=None)
+    run(get_datasets(ap.parse_args().datasets))
 
 
 if __name__ == "__main__":

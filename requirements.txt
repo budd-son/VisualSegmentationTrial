@@ -1,11 +1,14 @@
+# Основное (оценка по готовому кэшу сигнатур, видео не нужны):
 numpy
-opencv-python
-scenedetect[opencv]
+scikit-learn
 matplotlib
 pyyaml
-faster-whisper
+
+# Нужно ТОЛЬКО для создания кэша из видео (src/scripts/extract_cache.py):
+opencv-python
+scenedetect[opencv]
 torch
 torchvision
 open_clip_torch
 transformers
-kagglehub
+# речь (VAD) дополнительно требует ffmpeg в PATH (не pip-пакет)

@@ -1,36 +1,86 @@
+# ==========================================================================
+# Все настройки проекта в одном месте. Ничего из этого не зашито в код.
+# ==========================================================================
 paths:
-  raw: data/raw
+  raw: data/raw              # видео нужны ТОЛЬКО для этапа extract (кэш сигнатур, речь)
 
-video_exts:
-  - .mp4
-  - .mkv
-  - .avi
-  - .mov
-  - .webm
-  - .flv
+video_exts: [.mp4, .mkv, .avi, .mov, .webm, .flv]
 
 signature:
   hsv:
     scale: 0.5
-    frame_step: 5
+    frame_step: 5            # (исторический параметр; сейчас берутся кадры 25/50/75% шота)
     h_bins: 8
     s_bins: 8
     v_bins: 8
   clip:
-    frame_step: 10      # CLIP тяжёлый, берём реже
+    frame_step: 10
   dino:
     frame_step: 10
 
+shots:                       # детектор склеек (scene_detect.py)
+  detector: content          # content | adaptive | fade | content+fade
+  threshold: 30.0
+  min_scene_len: 15          # кадров; поэтому минимальный шот ~0.5 с
+
+# --- старое правило группировки (histogram_method/group_by_hist.py) ---
 grouping:
-  threshold:
+  threshold:                 # ЗАПАСНЫЕ значения; основной путь: пороги из LOO (results/<корпус>/thresholds_old_rule.json)
     hsv: 0.40
     clip: 0.60
     dino: 0.40
-
   lookback: 5
   min_duration: 5.0
+  min_shots: 2
   k: 3.0
+
+# --- подбор порогов (scripts/cv_threshold.py): сетки покрывают весь рабочий диапазон ---
+loo:
+  hsv:  {start: 0.05, stop: 0.95, step: 0.05}
+  clip: {start: -0.30, stop: 0.95, step: 0.05}
+  dino: {start: -0.30, stop: 0.95, step: 0.05}
+
+# --- слияние признаков (fusion_method/) ---
+fusion:
+  grid_z:     {start: -0.5, stop: 5.0, step: 0.125}   # пороги оконной оценки (z-оценка внутри фильма)
+  grid_logit: {start: -5.0, stop: 3.0, step: 0.1}     # пороги слияния (логит логистической регрессии)
+  window_ks: [2, 5]          # размеры окна слева/справа от склейки, в шотах
+  nms_radius: 1              # граница = локальный максимум в ±1 шот
+  C: 0.3                     # регуляризация логистической регрессии
+  max_iter: 2000
+  protocol: auto             # auto: на primary-корпусе leave-one-film-out, на остальных: веса с primary + порог откалиброван на них
+  window_methods: true       # дополнительно писать win_hsv / win_clip / win_dino (оконная оценка без слияния)
+
+# --- оценка (matchs/ev_all.py) ---
+evaluation:
+  primary: ovsd              # корпус, на котором обучаются веса
+  reach_tol_sec: 1.0         # граница достижима, если склейка не дальше этого
+  tolerances: [0, 1]         # 0 = основная метрика, 1 = вспомогательная
+  exclude: [Honey, Lord_Meia]
+  bootstrap: {n: 2000, seed: 0}   # доверительные интервалы по фильмам
+  random_iter: 200           # повторов для случайного baseline при допуске > 0 (при допуске 0 считается точно)
+  random_seed: 0
+  ref: grid                  # метод, с которым сравниваются остальные (парный bootstrap)
+
+# --- baselines (matchs/baselines.py) ---
+baselines:
+  grid_step: 30.0
+  random_seed: 0
+
+# --- речь (VAD) ---
+speech:
+  enabled: auto              # auto: речевые методы считаются, если речь есть у всех видео корпуса
+  window_sec: 3.0            # окно слева/справа от склейки для доли речи
+  edge_cap_sec: 30.0
+  hard_margin_sec: 0.0       # жёсткий фильтр: склейка внутри речи (с запасом) удаляется
+  vad:
+    threshold: 0.5
+    min_speech_ms: 250
+    min_silence_ms: 100
+    speech_pad_ms: 30
+    merge_gap_sec: 0.3       # паузы короче этого склеиваются
+    min_interval_sec: 0.3
 
 logging:
   level: INFO
-  file: null          # указать путь позже
+  file: null

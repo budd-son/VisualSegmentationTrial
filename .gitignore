@@ -9,17 +9,18 @@ __pycache__/
 venv/
 env/
 
-# PyCharm / IDE
+# IDE
 .idea/
 .vscode/
 
 # Jupyter
 .ipynb_checkpoints/
 
-# Данные (видео и кэши — слишком тяжёлые для git)
+# Данные: видео и кэши слишком тяжёлые для git (пересоздаются)
 data/raw/
 data/speech/
 data/old/
+data/signatures_cache/
 experiments/rai_scuola/raw
 experiments/rai_scuola/speech
 
@@ -44,8 +45,9 @@ Thumbs.db
 !data/ground_truth/
 !data/ground_truth/*.csv
 
-# НЕ игнорируем результаты оценки (логи и графики)
+# Предсказания методов (result_*) пересоздаются командой пайплайна: в git не нужны
+data/result_*/
+experiments/rai_scuola/result_*/
+
+# НЕ игнорируем итоговые таблицы и графики
 !results/
-!results/logs/
-!results/*.png
-!results/*.txt
