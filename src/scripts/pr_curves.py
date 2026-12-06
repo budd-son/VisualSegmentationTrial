@@ -1,153 +1,113 @@
-"""PR-кривые по порогу для HSV / CLIP / DINOv2 на кэше сигнатур.
+"""PR-кривые по ВСЕМУ диапазону порогов (заменяет pr_sweep.py, pr_curves.py и plot_pr.py).
 
-Группировка повторяет group_shots_by_hist (lookback, min_duration, min_shots,
-принудительная склейка), но сходства считаются один раз на видео, а не на
-каждый порог. Оценка — тот же SceneEvaluator (достижимые GT, reach_tol_sec).
+    python src/scripts/pr_curves.py [--datasets ovsd rai]
 
-Пример:
-  python src/scripts/pr_curves.py --dataset ovsd --cache /path/to/delete
-  python src/scripts/pr_curves.py --dataset rai  --cache /path/to/delete
+Для каждого корпуса: старое правило (hsv/clip/dino), слияние и слияние с речью (если речь есть).
+Слияние считается честно: оценки для каждого фильма даёт модель, обученная без него
+(OVSD) или на OVSD (остальные корпуса). Пишет results/<корпус>/pr_curves.png и pr_curves.csv
+(для каждого метода и порога: число границ, P, R, F1).
 """
 import argparse
 import csv
-import pickle
 import sys
 from pathlib import Path
 
-import numpy as np
+import matplotlib
 
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+sys.stdout.reconfigure(encoding="utf-8")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.matchs.matchs_bound import SceneEvaluator  # noqa: E402
-
-LOOKBACK = 5
-MIN_DURATION = 5.0
-MIN_SHOTS = 2
-
-
-# ───────────────────────────── сигнатуры и сходства
-def load_sigs(cache, video, method):
-    p = Path(cache) / f"{video}_{method}.pkl"
-    if not p.exists():
-        return None
-    with open(p, "rb") as f:
-        shots = pickle.load(f)
-    shots = [s for s in shots if s.get("signature")]
-    if not shots:
-        return None
-    if method in ("clip", "dino"):          # как center_embeddings
-        allv = np.array([v for s in shots for v in s["signature"]], np.float32)
-        mean = allv.mean(0, keepdims=True)
-        for s in shots:
-            x = np.array(s["signature"], np.float32) - mean
-            n = np.linalg.norm(x, axis=1, keepdims=True)
-            n[n == 0] = 1.0
-            s["_v"] = x / n
-    else:
-        for s in shots:
-            s["_v"] = np.array(s["signature"], np.float32)
-    return shots
-
-
-def pair_sim(a, b, method):
-    if method == "hsv":                      # max по парам гистограммных пересечений
-        return float(np.minimum(a[:, None, :], b[None, :, :]).sum(-1).max())
-    return float((a @ b.T).max())            # max по парам косинусов
-
-
-def window_sims(shots, method):
-    """W[i, d-1] = sim(shot i, shot i-d), d = 1..LOOKBACK (nan, если нет)."""
-    n = len(shots)
-    W = np.full((n, LOOKBACK), np.nan, np.float32)
-    for i in range(n):
-        for d in range(1, min(LOOKBACK, i) + 1):
-            W[i, d - 1] = pair_sim(shots[i - d]["_v"], shots[i]["_v"], method)
-    return W
-
-
-def group(shots, W, thr):
-    """Возвращает end_time границ (все сцены, кроме последней)."""
-    bounds = []
-    c0 = 0
-    for i in range(1, len(shots)):
-        k = min(LOOKBACK, i - c0)            # размер окна recent внутри текущей сцены
-        best = np.nanmax(W[i, :k])
-        if best >= thr:
-            continue
-        dur = shots[i - 1]["end_time"] - shots[c0]["start_time"]
-        if dur < MIN_DURATION or (i - c0) < MIN_SHOTS:
-            continue                          # принудительная склейка
-        bounds.append(shots[i - 1]["end_time"])
-        c0 = i
-    return bounds
-
-
-# ───────────────────────────── оценка
-def eval_bounds(ev, pred, gt, shots_t, tol, reach):
-    mask = ev._reachable_mask(gt, shots_t, reach)
-    gt_r = [g for g, m in zip(gt, mask) if m] if mask is not None else list(gt)
-    tp, fp, fn = ev._match(pred, gt_r, shots_t, tol, 0.0)
-    return tp, fp, fn
+from src.fusion_method.features import SPEECH_FEATURES, build_features, load_film, visual_feature_names
+from src.fusion_method.fusion import fit_lr
+from src.scripts.cv_threshold import counts_table, prf
+from src.utils.config import load_config
+from src.utils.datasets import DATASETS, METHODS, get_datasets
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", choices=["ovsd", "rai"], default="ovsd")
-    ap.add_argument("--cache", required=True, help="папка с *_{hsv,clip,dino}.pkl")
-    ap.add_argument("--reach", type=float, default=1.0)
-    ap.add_argument("--exclude", nargs="*", default=["Honey", "Lord_Meia"])
-    ap.add_argument("--out", default="pr_out")
+    ap.add_argument("--datasets", nargs="+", default=None)
     args = ap.parse_args()
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+    primary = DATASETS[cfg.evaluation.primary]
+    exclude = cfg.evaluation.exclude
+    targets = get_datasets(args.datasets)
 
-    base = PROJECT_ROOT / ("data" if args.dataset == "ovsd" else "experiments/rai_scuola")
-    gt_dir, shots_dir = base / "ground_truth", base / "shots"
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
+    films, feats = {}, {}
+    for ds in {d.name: d for d in targets + [primary]}.values():
+        films[ds.name] = [load_film(ds, v, cfg, with_speech=True) for v in ds.videos(exclude)]
+        for f in films[ds.name]:
+            feats[f.key] = build_features(f, cfg)
+    vis = visual_feature_names(cfg)
 
-    grids = {
-        "hsv": np.round(np.arange(0.05, 0.981, 0.01), 3),
-        "clip": np.round(np.arange(-0.40, 0.981, 0.01), 3),
-        "dino": np.round(np.arange(-0.40, 0.981, 0.01), 3),
-    }
-    ev = SceneEvaluator()
-    videos = [p.stem for p in sorted(gt_dir.glob("*.csv")) if p.stem not in set(args.exclude)]
+    for ds in targets:
+        tgt = films[ds.name]
+        g_total = sum(len(f.reachable) for f in tgt)
+        curves = {}
 
-    rows = []                                 # method, tol, thr, tp, fp, fn, n_pred, n_gt_reach
-    for method, grid in grids.items():
-        print(f"== {method}")
-        per_video = []
-        for v in videos:
-            shots = load_sigs(args.cache, v, method)
-            if shots is None:
-                print(f"   нет кэша: {v}")
-                continue
-            gt = ev._read_boundaries(str(gt_dir / f"{v}.csv"))
-            st = ev._load_shots(str(shots_dir / f"{v}_shots.csv"))
-            if not st or not gt:
-                continue
-            per_video.append((v, shots, window_sims(shots, method), gt, st))
-        for thr in grid:
-            for tol in (0, 1):
-                TP = FP = FN = NP = NG = 0
-                for v, shots, W, gt, st in per_video:
-                    pred = group(shots, W, float(thr))
-                    tp, fp, fn = eval_bounds(ev, pred, gt, st, tol, args.reach)
-                    TP += tp; FP += fp; FN += fn; NP += len(pred)
-                rows.append((method, tol, float(thr), TP, FP, FN, NP, TP + FN))
-        print(f"   видео в оценке: {len(per_video)}")
+        # старое правило: сетка порогов из config.yaml (loo:)
+        for m in METHODS:
+            table = counts_table(ds, cfg, m, [f.name for f in tgt])
+            grid = list(next(iter(table.values())))
+            curves[f"old_{m}"] = [(thr, *(lambda tp, fp, fn: (tp + fp, *prf(tp, fp, fn)))(
+                sum(table[v][thr][0] for v in table), sum(table[v][thr][1] for v in table),
+                sum(table[v][thr][2] for v in table))) for thr in grid]
 
-    with open(out / f"pr_{args.dataset}.csv", "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(["method", "tol_shots", "thr", "tp", "fp", "fn", "n_pred",
-                    "n_gt_reachable", "precision", "recall", "f1"])
-        for m, tol, thr, tp, fp, fn, npred, ng in rows:
-            p = tp / (tp + fp) if tp + fp else 0.0
-            r = tp / (tp + fn) if tp + fn else 0.0
-            f1 = 2 * p * r / (p + r) if p + r else 0.0
-            w.writerow([m, tol, thr, tp, fp, fn, npred, ng,
-                        round(p, 4), round(r, 4), round(f1, 4)])
-    print("сохранено:", out / f"pr_{args.dataset}.csv")
+        # слияние: оценки held-out моделей, порог пробегает всю логит-сетку
+        sp_ok = all(f.speech is not None for f in tgt + (films[primary.name] if ds.name != primary.name else []))
+        variants = {"fusion": vis}
+        if sp_ok:
+            variants["fusion_speech"] = vis + list(SPEECH_FEATURES)
+        for name, names in variants.items():
+            scorers = {}
+            if ds.name == primary.name:
+                for held in tgt:
+                    scorers[held.key] = fit_lr([f for f in tgt if f is not held], feats, names, cfg)
+            else:
+                one = fit_lr(films[primary.name], feats, names, cfg)
+                scorers = {f.key: one for f in tgt}
+            grid = next(iter(scorers.values())).grid
+            pts = []
+            for thr in grid:
+                tp = n = 0
+                for f in tgt:
+                    a, b = scorers[f.key].counts(f, float(thr))
+                    tp, n = tp + a, n + b
+                p = tp / n if n else 0.0
+                r = tp / g_total if g_total else 0.0
+                pts.append((float(thr), n, p, r, 2 * p * r / (p + r) if p + r else 0.0))
+            curves[name] = pts
+
+        ds.results_dir.mkdir(parents=True, exist_ok=True)
+        with open(ds.results_dir / "pr_curves.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["method", "threshold", "n_cuts", "P", "R", "F1"])
+            for name, pts in curves.items():
+                for thr, n, p, r, f1 in pts:
+                    w.writerow([name, thr, n, f"{p:.4f}", f"{r:.4f}", f"{f1:.4f}"])
+
+        fig, ax = plt.subplots(figsize=(10, 7))
+        style = {"old_hsv": ("#7f7f7f", "--"), "old_clip": ("#e377c2", "--"), "old_dino": ("#1f77b4", "--"),
+                 "fusion": ("#d62728", "-"), "fusion_speech": ("#8c1c63", "-")}
+        names = {"old_hsv": "старое правило, HSV", "old_clip": "старое правило, CLIP", "old_dino": "старое правило, DINOv2",
+                 "fusion": "слияние", "fusion_speech": "слияние + речь"}
+        for name, pts in curves.items():
+            pts = sorted((p for p in pts if p[1] > 0), key=lambda x: x[3])
+            ax.plot([p[3] for p in pts], [p[2] for p in pts], style[name][1], color=style[name][0], lw=2.2, label=names[name])
+        n_cuts = sum(len(f.valid) for f in tgt)
+        ax.axhline(g_total / n_cuts, color="k", lw=1, ls=":", label=f"случайный выбор (P = {g_total / n_cuts:.3f})")
+        ax.set(xlim=(0, 1), ylim=(0, 0.75), xlabel="Recall (достижимые границы)", ylabel="Precision",
+               title=f"{ds.name.upper()}: PR-кривые по всему диапазону порогов")
+        ax.grid(alpha=0.3)
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(ds.results_dir / "pr_curves.png", dpi=160)
+        plt.close(fig)
+        print(f"[pr_curves] {ds.name}: {', '.join(curves)} -> {ds.results_dir / 'pr_curves.png'}")
 
 
 if __name__ == "__main__":

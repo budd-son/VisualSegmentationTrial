@@ -1,20 +1,40 @@
+"""Baseline-предсказания, которые оцениваются теми же функциями, что и методы.
+
+    allcuts   каждая склейка = граница
+    grid      граница каждые grid_step секунд
+    random    случайные склейки; число границ в каждом видео = числу границ разметки
+              (один розыгрыш с фиксированным seed). Ожидаемую точность случайного выбора с
+              тем же числом границ, что поставил КАЖДЫЙ метод, считает ev_all.py.
+
+    python src/matchs/baselines.py [--datasets ovsd rai]
+"""
+import argparse
 import csv
+import random
+import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.stdout.reconfigure(encoding="utf-8")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT_ROOT))
 
-def load_shots(path: Path):
+from src.matchs.eval_utils import load_scene_ends
+from src.utils.config import load_config
+from src.utils.datasets import get_datasets
+from src.utils.io_util import boundaries_to_scenes, save_scenes
+
+
+def load_shot_pairs(path: Path):
+    """(start, end) всех шотов из *_shots.csv; заголовок пропускается."""
     with path.open(newline="", encoding="utf-8") as f:
         rows = list(csv.reader(f))
-
-    # Пропускаем заголовок, если он есть (например, start_time,end_time)
     if rows:
         try:
             float(rows[0][0])
         except ValueError:
             rows = rows[1:]
-
     return [(float(r[0]), float(r[1])) for r in rows]
 
 
@@ -26,64 +46,55 @@ def grid(shots, duration, step=30.0):
     return [float(t) for t in np.arange(step, duration, step)]
 
 
-def boundaries_to_scenes(boundaries, duration):
-    pts = [0.0] + sorted(boundaries) + [duration]
-    return [{"scene_id": i, "start_time": a, "end_time": b, "cuts": 1}
-            for i, (a, b) in enumerate(zip(pts, pts[1:])) if b > a]
+def make_random(n_gt_by_video, seed):
+    """random: k = число границ разметки, склейки выбираются случайно (воспроизводимо)."""
+    def fn(shots, duration, video=None):
+        rng = random.Random(f"{seed}:{video}")
+        cuts = [a for a, _ in shots[1:] if a <= duration]
+        k = min(n_gt_by_video.get(video, 0), len(cuts))
+        return sorted(rng.sample(cuts, k))
+    return fn
 
 
-def write_scenes(path, scenes):
-    with path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["scene_id", "start_time", "end_time", "cuts"])
-        w.writeheader()
-        w.writerows(scenes)
-
-
-def build(step=30.0):
-    # Автоматически находим корень проекта (папку, где лежит data)
-    root = Path(__file__).resolve().parent
-    while not (root / "data").is_dir() and root.parent != root:
-        root = root.parent
-
-    data = root / "data"
-    shots_dir, gt_dir = data / "shots", data / "ground_truth"
-
-    if not shots_dir.is_dir():
-        print(f"[build] нет {shots_dir}")
-        return 0
-
-    shot_files = sorted(shots_dir.glob("*_shots.csv"))
-    if not shot_files:
-        print(f"[build] нет *_shots.csv в {shots_dir}")
-        return 0
-
-    methods = {"allcuts": all_cuts, "grid": lambda s, d: grid(s, d, step)}
+def build(datasets, step=30.0, seed=0):
     n = 0
-    for path in shot_files:
-        # Получаем чистое имя: fightClub_shots.csv -> fightClub
-        video = path.stem.replace("_shots", "")
-        try:
-            shots = load_shots(path)
-        except Exception as e:
-            print(f"[skip] {video}: ошибка чтения {e}")
+    for ds in datasets:
+        shot_files = sorted(ds.shots_dir.glob("*_shots.csv"))
+        if not shot_files:
+            print(f"[baselines] {ds.name}: нет *_shots.csv в {ds.shots_dir}")
             continue
-
-        if len(shots) < 2:
-            print(f"[skip] {video}: шотов {len(shots)}")
-            continue
-
-        duration = shots[-1][1]
-        for name, fn in methods.items():
-            out = data / f"result_{name}"
-            out.mkdir(parents=True, exist_ok=True)
-            scenes = boundaries_to_scenes(fn(shots, duration), duration)
-            write_scenes(out / f"{video}_data.csv", scenes)
-            n += 1
-
+        gt_count = {}
+        for g in ds.gt_dir.glob("*.csv"):
+            gt_count[g.stem] = max(len(load_scene_ends(g)) - 1, 0)
+        for path in shot_files:
+            video = path.stem.replace("_shots", "")
+            if video not in gt_count:
+                continue                                  # шоты есть, разметки нет (исключённые видео)
+            shots = load_shot_pairs(path)
+            if len(shots) < 2:
+                print(f"[skip] {video}: шотов {len(shots)}")
+                continue
+            duration = shots[-1][1]
+            makers = {
+                "allcuts": lambda: all_cuts(shots, duration),
+                "grid": lambda: grid(shots, duration, step),
+                "random": lambda: make_random(gt_count, seed)(shots, duration, video),
+            }
+            for name, fn in makers.items():
+                scenes = boundaries_to_scenes(fn(), shots[0][0], duration)
+                save_scenes(scenes, str(ds.result_dir(name) / f"{video}_data.csv"))
+                n += 1
+        print(f"[baselines] {ds.name}: allcuts, grid, random записаны")
     return n
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--datasets", nargs="+", default=None)
+    args = ap.parse_args()
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+    build(get_datasets(args.datasets), cfg.baselines.grid_step, cfg.baselines.random_seed)
+
+
 if __name__ == "__main__":
-    build()
-
-
-
-
+    main()

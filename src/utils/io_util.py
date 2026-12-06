@@ -13,7 +13,7 @@ def scenes_to_rows(scenes):
             "scene_id": i,
             "start_time": round(sc["start_time"], 3),
             "end_time": round(sc["end_time"], 3),
-            "cuts": sc["cuts"],
+            "cuts": sc.get("cuts", 1),
         })
     return rows
 
@@ -29,3 +29,9 @@ def save_scenes(scenes, csv_path):
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader()
         w.writerows(rows)
+
+
+def boundaries_to_scenes(boundaries, start, end):
+    """Список моментов границ -> список сцен (формат save_scenes). start/end: начало и конец видео."""
+    pts = [start] + sorted(boundaries) + [end]
+    return [{"start_time": a, "end_time": b, "cuts": 1} for a, b in zip(pts, pts[1:]) if b > a]

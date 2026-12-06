@@ -1,255 +1,201 @@
-import sys
+"""Оценка ВСЕХ методов (папок result_*) на корпусе: таблицы, случайный baseline, доверительные интервалы.
+
+    python src/matchs/ev_all.py                       # все корпуса, допуски из config.yaml
+    python src/matchs/ev_all.py --datasets ovsd --per-video
+
+Пишет в results/<корпус>/:  metrics_tol0.csv, metrics_tol1.csv, metrics.json  (их читает plot_run.py).
+
+Что считается (одинаково для каждого метода):
+  * эталон = достижимые границы разметки (рядом, в пределах reach_tol_sec, есть склейка);
+  * micro-метрики по всем видео: сумма TP, FP, FN;
+  * случайный baseline: столько же границ в каждом видео, сколько поставил метод. ТОТ ЖЕ способ
+    усреднения (micro), что у метода, иначе «выигрыш» несопоставим. Допуск 0: точное матожидание,
+    допуск > 0: розыгрыш random_iter раз;
+  * 95% доверительный интервал F1 и парная разность с методом ref (bootstrap по видео).
+"""
+import argparse
+import csv
+import json
 import random
+import sys
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding='utf-8')
-sys.stderr.reconfigure(encoding='utf-8')
+import numpy as np
+
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.matchs.eval_utils import (GROUP_TITLES, classify, load_scene_ends, load_shots, match_count,
+                                   nearest_idx)
 from src.matchs.matchs_bound import SceneEvaluator
+from src.utils.config import load_config
+from src.utils.datasets import get_datasets
+
+GROUP_ORDER = ["baseline", "old", "old_speech", "window", "combo", "fusion", "fusion_speech", "other"]
 
 
-# ─────────────────────────────────────────────────────────── утилиты
-def load_bounds(path: Path | str) -> list[float]:
-    ends = load_scene_ends(path)
-    return ends[:-1]
+def discover_methods(ds):
+    return {p.name.replace("result_", "", 1): p for p in sorted(ds.base.glob("result_*"))
+            if p.is_dir() and any(p.glob("*_data.csv"))}
 
 
-def load_scene_ends(path: Path | str) -> list[float]:
-    import csv
-    p = Path(path)
-    if not p.exists():
-        return []
-    rows = list(csv.DictReader(open(p, encoding="utf-8")))
-    if not rows:
-        return []
-    ek = next(k for k in rows[0] if k.startswith("end"))
-    return [float(r[ek]) for r in rows]
+def prf(tp, fp, fn):
+    p = tp / (tp + fp) if tp + fp else 0.0
+    r = tp / (tp + fn) if tp + fn else 0.0
+    return p, r, (2 * p * r / (p + r) if p + r else 0.0)
 
 
-def load_shots(path: Path | str) -> list[float]:
-    import csv
-    p = Path(path)
-    if not p.exists():
-        return []
-    out = []
-    for r in csv.reader(open(p, encoding="utf-8")):
-        try:
-            out.append(float(r[0]))
-        except (ValueError, IndexError):
-            pass
-    return sorted(set(out))
+def f1_from_counts(tp, n_pred, n_gt):
+    p = tp / n_pred if n_pred else 0.0
+    r = tp / n_gt if n_gt else 0.0
+    return 2 * p * r / (p + r) if p + r else 0.0
 
 
-def nearest_idx(t: float, s: list[float]) -> int:
-    import bisect
-    i = bisect.bisect_left(s, t)
-    if i == 0:
-        return 0
-    if i == len(s):
-        return len(s) - 1
-    return i if s[i] - t < t - s[i - 1] else i - 1
-
-
-def match_count(pred_idx: list[int], gt_idx: list[int], tol: int) -> int:
-    used: set[int] = set()
-    tp = 0
-    for p in pred_idx:
-        best, bd = None, 10 ** 9
-        for j, g in enumerate(gt_idx):
-            if j in used:
-                continue
-            d = abs(p - g)
-            if d < bd:
-                bd, best = d, j
-        if bd <= tol:
-            used.add(best)
-            tp += 1
-    return tp
-
-
-# ───────────────────────────────────────────── поиск методов
-def discover_methods(data_dir: Path):
-    methods = {}
-    for p in sorted(data_dir.glob("result_*")):
-        if p.is_dir():
-            methods[p.name.replace("result_", "")] = str(p)
-    return methods
-
-
-# ───────────────────────────────────────────── random baseline
-def random_baseline_summary(gt_dir, pred_dir, shots_dir, tol,
-                            reach_tol_sec=1.0, n_iter=200, seed=0):
-    """Случайный baseline с бюджетом = число предсказаний метода.
-
-    GT фильтруются по достижимым (≤ reach_tol_sec от ближайшего шота),
-    чтобы lift был сравним с честным recall.
-    """
+# ------------------------------------------------------------------ случайный baseline
+def random_expected(ds, res, tol, reach_tol, n_iter, seed):
+    """Ожидаемые (TP, число границ, число эталонных) случайного выбора с тем же числом границ."""
     rng = random.Random(seed)
-    gt_path, pred_path, shots_path = Path(gt_dir), Path(pred_dir), Path(shots_dir)
-
-    NP = NG = 0
-    ps, rs, f1s = [], [], []
-
-    for gcsv in sorted(gt_path.glob("*.csv")):
-        name = gcsv.stem
-        g_bounds = load_bounds(gcsv)
-        s = load_shots(shots_path / f"{name}_shots.csv")
-        if not s or not g_bounds:
+    tp_sum = np_sum = ng_sum = 0.0
+    for video, r in res.items():
+        ends = load_scene_ends(ds.gt_dir / f"{video}.csv")
+        shots = load_shots(ds.shots_dir / f"{video}_shots.csv")
+        if not shots or len(ends) < 2:
             continue
-
-        # оставляем только достижимые GT
-        g_reach = [g for g in g_bounds
-                   if abs(s[nearest_idx(g, s)] - g) <= reach_tol_sec]
-        if not g_reach:
+        scene_end = ends[-1]
+        G = [nearest_idx(g, shots) for g in ends[:-1] if abs(shots[nearest_idx(g, shots)] - g) <= reach_tol]
+        cand = [i for i in range(1, len(shots)) if shots[i] <= scene_end]     # допустимые склейки
+        k = min(r["n_pred"], len(cand))
+        if not cand or k <= 0:
+            ng_sum += len(G)
             continue
-        G = [nearest_idx(t, s) for t in sorted(g_reach)]
-
-        pcsv = pred_path / f"{name}_data.csv"
-        scene_ends = load_scene_ends(gcsv)
-        t_max = scene_ends[-1] if scene_ends else None
-        pred_times = load_bounds(pcsv) if pcsv.exists() else []
-        if t_max is not None:
-            pred_times = [t for t in pred_times if t <= t_max]
-        P = [nearest_idx(t, s) for t in sorted(pred_times)]
-
-        NP += len(P)
-        NG += len(G)
-
-        k = min(len(P), len(s) - 1)
-        if k <= 0:
-            ps.append(0.0); rs.append(0.0); f1s.append(0.0)
-            continue
-
-        tp_iters = []
-        for _ in range(n_iter):
-            pr = sorted(rng.sample(range(1, len(s)), k))
-            tp_iters.append(match_count(pr, G, tol))
-        tp = sum(tp_iters) / len(tp_iters)
-
-        p = tp / len(P) if P else 0.0
-        r = tp / len(G) if G else 0.0
-        f = 2 * p * r / (p + r) if (p + r) else 0.0
-        ps.append(p); rs.append(r); f1s.append(f)
-
-    return {
-        "P":  sum(ps) / len(ps)   if ps   else 0.0,
-        "R":  sum(rs) / len(rs)   if rs   else 0.0,
-        "F1": sum(f1s) / len(f1s) if f1s  else 0.0,
-        "NP": NP, "NG": NG,
-    }
+        if tol == 0:
+            etp = k * len(set(G)) / len(cand)                                # точное матожидание
+        else:
+            etp = sum(match_count(sorted(rng.sample(cand, k)), sorted(G), tol) for _ in range(n_iter)) / n_iter
+        tp_sum += etp
+        np_sum += k
+        ng_sum += len(G)
+    return tp_sum, np_sum, ng_sum
 
 
-# ───────────────────────────────────────────── оценка
-def run_eval(tolerance, gt_dir, methods, shots_dir,
-             exclude=frozenset(), reach_tol_sec=1.0):
-    print(f"\n{'=' * 60}\n ОЦЕНКА (допуск ±{tolerance} шот)\n{'=' * 60}\n")
+# ------------------------------------------------------------------ bootstrap
+def bootstrap_f1(counts, n, seed):
+    """counts: {метод: массив (видео, 3) из (tp, n_pred, n_gt)} -> {метод: F1 по перевыборкам видео}."""
+    rng = np.random.default_rng(seed)
+    n_videos = len(next(iter(counts.values())))
+    idx = rng.integers(0, n_videos, (n, n_videos))        # одни и те же перевыборки для всех методов
+    out = {}
+    for m, a in counts.items():
+        sums = a[idx].sum(1)
+        out[m] = np.array([f1_from_counts(*s) for s in sums])
+    return out
+
+
+# ------------------------------------------------------------------ оценка корпуса
+def evaluate_dataset(ds, cfg, tol, per_video=False):
     ev = SceneEvaluator()
-    all_results = {}
-
-    for method, pred_dir in methods.items():
-        res = ev.evaluate_all(
-            gt_dir=gt_dir, pred_dir=pred_dir, shots_dir=shots_dir,
-            tol_shots=tolerance, reach_tol_sec=reach_tol_sec,
-        )
-        if exclude:
-            res = {k: v for k, v in res.items() if k not in exclude}
-        all_results[method] = res
-
-    methods_list = list(all_results.keys())
-    videos = sorted(set(v for r in all_results.values() for v in r.keys()))
-    col_w = 32
-
-    # ── заголовок ──
-    header = f"{'video':<24} | " + " | ".join(f"{m:^{col_w}}" for m in methods_list)
-    print(header)
-    print("-" * len(header))
-
-    # ── по фильмам ──
-    for v in videos:
-        if v in exclude:
-            continue
-        cells = []
-        for m in methods_list:
-            r = all_results[m].get(v)
-            if not r:
-                cells.append(f"{'—':^{col_w}}")
-            else:
-                ceil_txt = f" ceil={r['ceiling']:.2f}" if r["ceiling"] < 0.999 else ""
-                cells.append(
-                    f"P={r['precision']:.2f} R={r['recall']:.2f} "
-                    f"F1={r['f1']:.2f}{ceil_txt}"
-                )
-        print(f"{v:<24} | " + " | ".join(cells))
-
-    # ── потолок (по всем достижимым) ──
-    first_m = methods_list[0]
-    n_gt_total    = sum(r["n_gt"]           for r in all_results[first_m].values())
-    n_reach_total = sum(r["n_gt_reachable"] for r in all_results[first_m].values())
-    ceiling_total = (n_reach_total / n_gt_total) if n_gt_total else 0.0
-
-    print("-" * len(header))
-    ceil_cell = f"{ceiling_total:.2f} [{n_reach_total}/{n_gt_total}]"
-    print(f"{'ДОСТИЖИМО (≤%gs)' % reach_tol_sec:<24} | "
-          + " | ".join(f"{ceil_cell:^{col_w}}" for _ in methods_list))
-
-    # ── СУММА (micro) ──
-    print("-" * len(header))
-    micro_cells = []
-    micro_f1_by_method = {}
-    for m in methods_list:
-        tp = sum(r["tp"] for r in all_results[m].values())
-        fp = sum(r["fp"] for r in all_results[m].values())
-        fn = sum(r["fn"] for r in all_results[m].values())
-        p  = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-        rr = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-        f1 = 2 * p * rr / (p + rr) if (p + rr) > 0 else 0.0
-        micro_f1_by_method[m] = f1
-        micro_cells.append(
-            f"P={p:.2f} R={rr:.2f} F1={f1:.2f} "
-            f"ceil={ceiling_total:.2f} [{tp}/{fp}/{fn}]"
-        )
-    print(f"{'СУММА (micro)':<24} | " + " | ".join(micro_cells))
-
-    # ── СЛУЧАЙНЫЙ BASELINE ──
-    print("-" * len(header))
-    rb_cells = []
-    for m in methods_list:
-        rb = random_baseline_summary(
-            gt_dir=gt_dir, pred_dir=methods[m], shots_dir=shots_dir,
-            tol=tolerance, reach_tol_sec=reach_tol_sec, n_iter=200, seed=0,
-        )
-        lift = (micro_f1_by_method[m] / rb["F1"]) if rb["F1"] > 0 else 0.0
-        rb_cells.append(
-            f"P={rb['P']:.2f} R={rb['R']:.2f} F1={rb['F1']:.2f} "
-            f"(lift x{lift:.1f}) [{rb['NP']}/{rb['NG']}]"
-        )
-    print(f"{'СЛУЧАЙНЫЙ baseline':<24} | " + " | ".join(rb_cells))
-
-
-# ───────────────────────────────────────────── main
-def main():
-    data_dir  = PROJECT_ROOT / "data"
-    gt_dir    = data_dir / "ground_truth"   # ← если у вас data/output, поменяйте
-    shots_dir = data_dir / "shots"
-
-    EXCLUDE = {"Honey", "Lord_Meia"}
-    REACH_TOL_SEC = 1.0
-
-    methods = discover_methods(data_dir)
+    ev_cfg = cfg.evaluation
+    methods = discover_methods(ds)
     if not methods:
-        print("Нет папок result_*")
-        return
+        print(f"[ev_all] {ds.name}: нет папок result_*")
+        return None
+    exclude = set(ev_cfg.exclude)
+    results = {}
+    for m, path in methods.items():
+        res = ev.evaluate_all(str(ds.gt_dir), str(path), str(ds.shots_dir), tol_shots=tol,
+                              reach_tol_sec=ev_cfg.reach_tol_sec)
+        results[m] = {v: r for v, r in res.items() if v not in exclude}
 
-    print(f"Найдены методы: {list(methods.keys())}")
-    print(f"Исключены: {sorted(EXCLUDE) or '—'}")
-    print(f"Порог достижимости GT: ≤{REACH_TOL_SEC} с от ближайшего шота")
+    videos = sorted(set.intersection(*[set(r) for r in results.values()]))      # одинаковый набор видео
+    results = {m: {v: r[v] for v in videos} for m, r in results.items()}
+    first = next(iter(results.values()))
+    n_gt_total = sum(first[v]["n_gt"] for v in videos)
+    n_reach_total = sum(first[v]["n_gt_reachable"] for v in videos)
+    ceiling = n_reach_total / n_gt_total if n_gt_total else 0.0
 
-    run_eval(0, str(gt_dir), methods, str(shots_dir),
-             exclude=EXCLUDE, reach_tol_sec=REACH_TOL_SEC)
-    run_eval(1, str(gt_dir), methods, str(shots_dir),
-             exclude=EXCLUDE, reach_tol_sec=REACH_TOL_SEC)
+    counts = {m: np.array([[r[v]["tp"], r[v]["n_pred"], r[v]["n_gt_reachable"]] for v in videos], float)
+              for m, r in results.items()}
+    boot = bootstrap_f1(counts, ev_cfg.bootstrap.n, ev_cfg.bootstrap.seed)
+    ref = ev_cfg.ref if ev_cfg.ref in boot else None
+
+    rows = []
+    for m, res in results.items():
+        tp = sum(r["tp"] for r in res.values())
+        fp = sum(r["fp"] for r in res.values())
+        fn = sum(r["fn"] for r in res.values())
+        p, r_, f1 = prf(tp, fp, fn)
+        etp, enp, eng = random_expected(ds, res, tol, ev_cfg.reach_tol_sec, ev_cfg.random_iter, ev_cfg.random_seed)
+        rp = etp / enp if enp else 0.0
+        rr = etp / eng if eng else 0.0
+        rf = 2 * rp * rr / (rp + rr) if rp + rr else 0.0
+        lo, hi = np.percentile(boot[m], [2.5, 97.5])
+        group, label = classify(m)
+        row = dict(method=m, group=group, label=label, P=p, R=r_, F1=f1, F1_lo=lo, F1_hi=hi, tp=tp, fp=fp, fn=fn,
+                   n_pred=tp + fp, ceiling=ceiling, rand_P=rp, rand_R=rr, rand_F1=rf,
+                   lift=(f1 / rf if rf > 0 else float("nan")), dF1_ref="", dF1_lo="", dF1_hi="", verdict="")
+        if ref and m != ref:
+            d = boot[m] - boot[ref]
+            dl, dh = np.percentile(d, [2.5, 97.5])
+            row.update(dF1_ref=float(d.mean()), dF1_lo=float(dl), dF1_hi=float(dh),
+                       verdict=("лучше" if dl > 0 else "хуже" if dh < 0 else "не отличается"))
+        rows.append(row)
+    rows.sort(key=lambda r: (GROUP_ORDER.index(r["group"]) if r["group"] in GROUP_ORDER else 99, -r["F1"]))
+
+    if per_video:
+        print(f"\n{'видео':<34}" + "".join(f"{r['method']:>16}" for r in rows))
+        for v in videos:
+            print(f"{v:<34}" + "".join(f"{results[r['method']][v]['f1']:>16.2f}" for r in rows))
+    return dict(rows=rows, videos=videos, ceiling=ceiling, n_reach=n_reach_total, n_gt=n_gt_total, ref=ref)
+
+
+def print_table(ds, tol, out):
+    print(f"\n{'=' * 100}\n {ds.name.upper()}: допуск ±{tol} шот | видео: {len(out['videos'])} | "
+          f"достижимо границ: {out['n_reach']}/{out['n_gt']} (потолок полноты {out['ceiling']:.2f})\n{'=' * 100}")
+    ref = out["ref"]
+    print(f"{'метод':<18}{'P':>6}{'R':>6}{'F1':>6}  {'95% ДИ F1':<14}{'границ':>7}  "
+          f"{'случайный F1':>12}{'выигрыш':>9}   Δ F1 к {ref or '—'}")
+    last = None
+    for r in out["rows"]:
+        if r["group"] != last:
+            print(f"  -- {GROUP_TITLES.get(r['group'], r['group'])}")
+            last = r["group"]
+        d = (f"{r['dF1_ref']:+.3f} [{r['dF1_lo']:+.3f}; {r['dF1_hi']:+.3f}] {r['verdict']}" if r["dF1_ref"] != "" else "")
+        print(f"{r['method']:<18}{r['P']:>6.2f}{r['R']:>6.2f}{r['F1']:>6.2f}  "
+              f"{r['F1_lo']:.2f}–{r['F1_hi']:.2f}     {r['n_pred']:>7}  {r['rand_F1']:>12.2f}  x{r['lift']:>6.1f}   {d}")
+
+
+def save(ds, tol, out):
+    ds.results_dir.mkdir(parents=True, exist_ok=True)
+    cols = ["method", "group", "label", "P", "R", "F1", "F1_lo", "F1_hi", "tp", "fp", "fn", "n_pred", "ceiling",
+            "rand_P", "rand_R", "rand_F1", "lift", "dF1_ref", "dF1_lo", "dF1_hi", "verdict"]
+    with open(ds.results_dir / f"metrics_tol{tol}.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        for r in out["rows"]:
+            w.writerow({c: (f"{r[c]:.4f}" if isinstance(r[c], float) else r[c]) for c in cols})
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--datasets", nargs="+", default=None)
+    ap.add_argument("--per-video", action="store_true", help="печатать F1 по каждому видео")
+    args = ap.parse_args()
+    cfg = load_config(PROJECT_ROOT / "config.yaml")
+
+    for ds in get_datasets(args.datasets):
+        summary = {}
+        for tol in cfg.evaluation.tolerances:
+            out = evaluate_dataset(ds, cfg, tol, per_video=args.per_video)
+            if out is None:
+                break
+            print_table(ds, tol, out)
+            save(ds, tol, out)
+            summary[f"tol{tol}"] = {"ceiling": out["ceiling"], "videos": out["videos"], "rows": out["rows"]}
+        if summary:
+            with open(ds.results_dir / "metrics.json", "w", encoding="utf-8") as f:
+                json.dump(summary, f, ensure_ascii=False, indent=1, default=float)
 
 
 if __name__ == "__main__":
