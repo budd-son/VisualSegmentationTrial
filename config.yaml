@@ -19,7 +19,7 @@ signature:
     frame_step: 10
 
 shots:                       # детектор склеек (scene_detect.py)
-  detector: adaptive          # content | adaptive | fade | content+fade
+  detector: fade          # content | adaptive | fade | content+fade
   threshold: 30.0
   min_scene_len: 15          # кадров; поэтому минимальный шот ~0.5 с
 
