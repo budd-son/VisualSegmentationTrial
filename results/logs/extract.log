@@ -1,0 +1,207 @@
+C:\Users\Соня\PycharmProjects\VisualSegmentationTrial\.venv\Lib\site-packages\open_clip\factory.py:450: UserWarning: QuickGELU mismatch between final model config (quick_gelu=False) and pretrained tag 'openai' (quick_gelu=True).
+  warnings.warn(
+Using a slow image processor as `use_fast` is unset and a slow processor was saved with this model. `use_fast=True` will be the default behavior in v4.52, even if the model was saved with a slow processor. This will result in minor differences in outputs. You'll still be able to use a slow processor with `use_fast=False`.
+
+=== ovsd/1000_Days (1000_Days.mov) ===
+  hsv: 497 шотов
+[CLIP] Загрузка модели (один раз)...
+  clip: 497 шотов
+[DINO] Загрузка модели (один раз)...
+  dino: 497 шотов
+
+=== ovsd/Boy_Who_Never_Slept (Boy_Who_Never_Slept.mp4) ===
+  hsv: 283 шотов
+  clip: 283 шотов
+  dino: 283 шотов
+
+=== ovsd/CH7 (CH7.mp4) ===
+  hsv: 1329 шотов
+  [!] длина видео 5189 с, а разметки 5015 с: возможно, другая версия видео
+  clip: 1329 шотов
+  [!] длина видео 5189 с, а разметки 5015 с: возможно, другая версия видео
+  dino: 1329 шотов
+  [!] длина видео 5189 с, а разметки 5015 с: возможно, другая версия видео
+
+=== ovsd/Cosmos_Laundromat_-_First_Cycle_(1080p) (Cosmos_Laundromat_-_First_Cycle_(1080p).mp4) ===
+  hsv: 116 шотов
+  clip: 116 шотов
+  dino: 116 шотов
+
+=== ovsd/ED_1024 (ED_1024.avi) ===
+  hsv: 134 шотов
+  clip: 134 шотов
+  dino: 134 шотов
+
+=== ovsd/Fires_Beneath_Water (Fires_Beneath_Water.avi) ===
+  hsv: 474 шотов
+  clip: 474 шотов
+  dino: 474 шотов
+
+=== ovsd/Jathias_Wager (Jathias_Wager.mp4) ===
+  hsv: 115 шотов
+  clip: 115 шотов
+  dino: 115 шотов
+
+=== ovsd/La_Chute_dune_Plume (La_Chute_dune_Plume.mp4) ===
+  hsv: 122 шотов
+  [!] длина видео 623 с, а разметки 565 с: возможно, другая версия видео
+  clip: 122 шотов
+  [!] длина видео 623 с, а разметки 565 с: возможно, другая версия видео
+  dino: 122 шотов
+  [!] длина видео 623 с, а разметки 565 с: возможно, другая версия видео
+
+=== ovsd/Meridian (Meridian.mp4) ===
+  hsv: 109 шотов
+  clip: 109 шотов
+  dino: 109 шотов
+
+=== ovsd/Oceania (Oceania.avi) ===
+  hsv: 262 шотов
+  clip: 262 шотов
+  dino: 262 шотов
+
+=== ovsd/Pentagon (Pentagon.avi) ===
+  hsv: 156 шотов
+  clip: 156 шотов
+  dino: 156 шотов
+
+=== ovsd/Route_66 (Route_66.avi) ===
+  hsv: 1013 шотов
+  clip: 1013 шотов
+  dino: 1013 шотов
+
+=== ovsd/Seven_Dead_Men (Seven_Dead_Men.mp4) ===
+  hsv: 221 шотов
+  clip: 221 шотов
+  dino: 221 шотов
+
+=== ovsd/Sita_Sings_the_Blues (Sita_Sings_the_Blues.mp4) ===
+  hsv: 874 шотов
+  clip: 874 шотов
+  dino: 874 шотов
+
+=== ovsd/Star_Wreck (Star_Wreck.mp4) ===
+  hsv: 1196 шотов
+  clip: 1196 шотов
+  dino: 1196 шотов
+
+=== ovsd/Valkaama_1080_p (Valkaama_1080_p.mp4) ===
+  hsv: 635 шотов
+  clip: 635 шотов
+  dino: 635 шотов
+
+=== ovsd/big_buck_bunny_480p_stereo (big_buck_bunny_480p_stereo.avi) ===
+  hsv: 137 шотов
+  clip: 137 шотов
+  dino: 137 шотов
+
+=== ovsd/sintel-1024-surround (sintel-1024-surround.mp4) ===
+  hsv: 185 шотов
+  clip: 185 шотов
+  dino: 185 шотов
+
+=== ovsd/tears_of_steel_1080p (tears_of_steel_1080p.mp4) ===
+  hsv: 161 шотов
+  clip: 161 шотов
+  dino: 161 шотов
+
+=== rai/1 (1.mp4) ===
+  hsv: 99 шотов
+  clip: 99 шотов
+  dino: 99 шотов
+
+=== rai/2 (2.mp4) ===
+  hsv: 56 шотов
+  clip: 56 шотов
+  dino: 56 шотов
+
+=== rai/3 (3.mp4) ===
+  hsv: 95 шотов
+  clip: 95 шотов
+  dino: 95 шотов
+
+=== rai/4 (4.mp4) ===
+  hsv: 93 шотов
+  clip: 93 шотов
+  dino: 93 шотов
+
+=== rai/5 (5.mp4) ===
+  hsv: 16 шотов
+  clip: 16 шотов
+  dino: 16 шотов
+
+=== rai/6 (6.mp4) ===
+  hsv: 58 шотов
+  clip: 58 шотов
+  dino: 58 шотов
+
+=== rai/7 (7.mp4) ===
+  hsv: 117 шотов
+  clip: 117 шотов
+  dino: 117 шотов
+
+=== rai/8 (8.mp4) ===
+  hsv: 185 шотов
+  clip: 185 шотов
+  dino: 185 шотов
+
+=== rai/9 (9.mp4) ===
+  hsv: 88 шотов
+  clip: 88 шотов
+  dino: 88 шотов
+
+=== rai/10 (10.mp4) ===
+  hsv: 80 шотов
+  clip: 80 шотов
+  dino: 80 шотов
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fef5dee00] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fefb6ae40] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[h264 @ 0000020fee32bac0] mmco: unref short failure
+[mpeg4 @ 0000020ff1a0d8c0] warning: first frame is no keyframe
+[mpeg4 @ 0000020ff1a0d8c0] warning: first frame is no keyframe
+[mpeg4 @ 0000020fee32ea00] warning: first frame is no keyframe
+[mpeg4 @ 0000020fee32ea00] warning: first frame is no keyframe
+[mpeg4 @ 0000020ff0f8b400] warning: first frame is no keyframe
+[mpeg4 @ 0000020ff0f8b400] warning: first frame is no keyframe
