@@ -20,7 +20,7 @@ env/
 data/raw/
 data/speech/
 data/old/
-data/signatures_cache/
+
 experiments/rai_scuola/raw
 experiments/rai_scuola/speech
 
@@ -44,7 +44,7 @@ Thumbs.db
 # НЕ игнорируем разметку (она маленькая и нужна для воспроизводимости)
 !data/ground_truth/
 !data/ground_truth/*.csv
-
+!data/signatures_cache/
 # Предсказания методов (result_*) пересоздаются командой пайплайна: в git не нужны
 data/result_*/
 experiments/rai_scuola/result_*/
