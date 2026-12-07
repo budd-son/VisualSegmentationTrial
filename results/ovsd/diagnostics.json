@@ -13,12 +13,6 @@
     "reach": 0.7777777777777778,
     "reach_scaled": 0.3333333333333333,
     "shift_s": 0.1599999999999966
-   },
-   "Oceania": {
-    "tail_s": -142.80958299999975,
-    "reach": 0.9333333333333333,
-    "reach_scaled": 0.2,
-    "shift_s": -0.0833329999999819
    }
   },
   "summary": {
@@ -96,9 +90,9 @@
     "p95": 0.9576053619384766
    },
    "Oceania": {
-    "median": 0.4758146405220032,
-    "p5": 0.02597489394247532,
-    "p95": 0.9114850163459778
+    "median": 0.4684962332248688,
+    "p5": 0.025627674534916878,
+    "p95": 0.9070913791656494
    },
    "Pentagon": {
     "median": 0.7149596214294434,
@@ -146,7 +140,7 @@
     "p95": 0.8203594088554382
    }
   },
-  "median_of_medians": 0.4758146405220032,
+  "median_of_medians": 0.4684962332248688,
   "most_similar_film": "Pentagon",
   "probe": {
    "film": "Pentagon",
@@ -168,19 +162,19 @@
  "legacy_rule_ablation": {
   "hsv": {
    "with_rules": {
-    "best_F1_oracle_threshold": 0.2941176470588235,
+    "best_F1_oracle_threshold": 0.29381965552178324,
     "threshold": 0.3,
     "max_recall": 0.5676328502415459
    },
    "without_rules": {
-    "best_F1_oracle_threshold": 0.2376357056694813,
+    "best_F1_oracle_threshold": 0.23749246534056662,
     "threshold": 0.3,
     "max_recall": 0.9855072463768116
    }
   },
   "clip": {
    "with_rules": {
-    "best_F1_oracle_threshold": 0.28130360205831906,
+    "best_F1_oracle_threshold": 0.2810625535561268,
     "threshold": 0.25,
     "max_recall": 0.5772946859903382
    },
@@ -197,7 +191,7 @@
     "max_recall": 0.5942028985507246
    },
    "without_rules": {
-    "best_F1_oracle_threshold": 0.2517591868647381,
+    "best_F1_oracle_threshold": 0.25215348472983556,
     "threshold": 0.1,
     "max_recall": 0.9975845410628019
    }
