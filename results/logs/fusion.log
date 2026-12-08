@@ -1,12 +1,12 @@
-[fusion] ovsd: 19 фильмов, достижимых границ 114
-[fusion] rai: 10 фильмов, достижимых границ 23
-[fusion] ovsd/fusion (lofo): записано 19 файлов, границ всего 239
-[fusion] ovsd/win_hsv (lofo): записано 19 файлов, границ всего 155
-[fusion] ovsd/win_clip (lofo): записано 19 файлов, границ всего 273
-[fusion] ovsd/win_dino (lofo): записано 19 файлов, границ всего 216
-[fusion] ovsd/fusion_speech (lofo): записано 19 файлов, границ всего 162
-[fusion] rai/fusion (calibrated): записано 10 файлов, границ всего 16
-[fusion] rai/win_hsv (calibrated): записано 10 файлов, границ всего 44
-[fusion] rai/win_clip (calibrated): записано 10 файлов, границ всего 38
-[fusion] rai/win_dino (calibrated): записано 10 файлов, границ всего 15
-[fusion] rai/fusion_speech (calibrated): записано 10 файлов, границ всего 17
+[fusion] ovsd: 19 фильмов, достижимых границ 427
+[fusion] rai: 10 фильмов, достижимых границ 89
+[fusion] ovsd/fusion (lofo): записано 19 файлов, границ всего 674
+[fusion] ovsd/win_hsv (lofo): записано 19 файлов, границ всего 615
+[fusion] ovsd/win_clip (lofo): записано 19 файлов, границ всего 665
+[fusion] ovsd/win_dino (lofo): записано 19 файлов, границ всего 654
+[fusion] ovsd/fusion_speech (lofo): записано 19 файлов, границ всего 645
+[fusion] rai/fusion (calibrated): записано 10 файлов, границ всего 144
+[fusion] rai/win_hsv (calibrated): записано 10 файлов, границ всего 179
+[fusion] rai/win_clip (calibrated): записано 10 файлов, границ всего 146
+[fusion] rai/win_dino (calibrated): записано 10 файлов, границ всего 122
+[fusion] rai/fusion_speech (calibrated): записано 10 файлов, границ всего 173

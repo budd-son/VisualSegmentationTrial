@@ -5,28 +5,28 @@
   "summary": {
    "n": 116,
    "median_offset_s": 0.0,
-   "within_0_2s": 0.1896551724137931,
-   "within_1s": 0.19827586206896552
+   "within_0_2s": 0.7586206896551724,
+   "within_1s": 0.7672413793103449
   },
   "lowest_reach": [
    {
-    "film": "1",
-    "reach": 0.0,
-    "shots": 12,
-    "gt": 6
+    "film": "5",
+    "reach": 0.25,
+    "shots": 28,
+    "gt": 12
    },
    {
-    "film": "2",
-    "reach": 0.0,
-    "shots": 3,
-    "gt": 11
+    "film": "4",
+    "reach": 0.42857142857142855,
+    "shots": 93,
+    "gt": 21
    }
   ]
  },
  "random_baseline_check": {
-  "analytic": 1.7686326931470973,
-  "monte_carlo": 1.755,
+  "analytic": 7.172492284483805,
+  "monte_carlo": 7.21,
   "repeats": 200,
-  "rel_diff": 0.007708040906356542
+  "rel_diff": 0.00522938387780988
  }
 }
